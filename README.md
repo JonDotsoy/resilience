@@ -1,6 +1,51 @@
 # @jondotsoy/resilience
 
-Run a function with retries and cancellation through `AbortSignal`. Zero dependencies.
+**Make flaky async code reliable, with small, composable building blocks.** Retries, timeouts, circuit breakers and more for TypeScript and JavaScript, built on the standard `AbortSignal`. Zero dependencies.
+
+Networks drop packets, APIs rate-limit you, databases have bad seconds and third-party services go down. Most of the time a failed call just needs another try, a deadline, or a way to stop hammering a service that is already struggling. `@jondotsoy/resilience` gives you those tools without pulling in a framework: wrap any function that returns a value or a promise, and decide how it should behave when things go wrong.
+
+📖 **Docs and interactive playgrounds:** [jondotsoy.github.io/resilience](https://jondotsoy.github.io/resilience/)
+
+```ts
+import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
+
+const user = await resilience({
+  maxAttempts: 3, // try up to 3 times
+  timeout: 2_000, // give each attempt 2 seconds
+  delay: exponentialBackoff(200), // wait 200 ms, then 400 ms between attempts
+  fallback: () => ({ id: "guest", name: "Guest" }), // if everything fails
+}).attempt(async ({ signal }) => {
+  const res = await fetch("https://api.example.com/me", { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});
+```
+
+## What's inside
+
+| Pattern | What it does for you |
+| --- | --- |
+| [**Retries**](#options) | Runs the function again when it fails, with `retryable` to skip errors that are not worth retrying. |
+| [**Backoff**](#backoff) | Waits between attempts with fixed, linear, exponential or Fibonacci delays, plus caps and jitter. |
+| [**Timeouts**](#per-attempt-timeout-vs-total-timeout) | Puts a deadline on each attempt and cancels the work through its `AbortSignal`. |
+| [**Cancellation**](#control) | Pass your own `AbortSignal` to stop the running attempt and any pending retries. |
+| [**Fallback**](#options) | Returns a default value instead of an error when every attempt fails. |
+| [**Lifecycle hooks**](#lifecycle) | `onAttempt`, `onRetry`, `onSettled` and friends for logging and metrics. |
+| [**Circuit breaker**](#circuitbreaker) | Stops calling a service that keeps failing and lets it recover before trying again. |
+| [**Bulkhead**](#bulkhead) | Limits how many calls run at once, with a queue, so one slow dependency can't eat all your resources. |
+| [**Throttle**](#throttle) | Caps how many calls start per time window, to stay under rate limits. |
+| [**Cache**](#cache) | Keeps successful results for a while so repeated calls skip the work. |
+| [**Dedupe**](#dedupe) | Shares one in-flight promise between identical concurrent calls. |
+
+Each piece works on its own and they nest with each other, so you only use what you need.
+
+## Who is it for?
+
+- **Application developers** calling HTTP APIs, databases or queues who want sensible retries and timeouts without rewriting the same loop in every project.
+- **Library and SDK authors** who need a tiny, dependency-free way to make their clients more robust.
+- **Anyone already using `AbortSignal`**: it plugs straight into `fetch` and any other cancellable API, in Node.js, Bun, Deno and the browser.
+
+## Install
 
 ```sh
 npm install @jondotsoy/resilience
@@ -20,7 +65,22 @@ const res = await resilience({ maxAttempts: 3 }).attempt(({ signal }) =>
 
 ```ts
 resilience(options).attempt((control) => T | Promise<T>): Promise<T>
+resilience({ fallback: (lastError, ctx) => R }).attempt((control) => T): Promise<T | R>
+resilience(options).attempt((control) => T, (lastError, ctx) => R): Promise<T | R>
 ```
+
+`fallback` works like a `catch`, but with more parameters: it runs only when the execution fails for good, receives the last error plus a context, and whatever it returns (or throws) replaces the rejection.
+
+```ts
+// Same idea as:
+await resilience(options).attempt(fn).catch((lastError) => recover(lastError));
+// but fallback also knows how many attempts ran and failed:
+await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttempts }) =>
+  recover(lastError),
+);
+```
+
+Unlike a `.catch`, it is not called when `signal` is aborted. A fallback passed as the second argument of `attempt` takes priority over the `fallback` option.
 
 ## Options
 
@@ -32,7 +92,7 @@ resilience(options).attempt((control) => T | Promise<T>): Promise<T>
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
 | `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `maxAttempts`. |
 | `timeout`  | `number`                                     | —           | Maximum time in ms per attempt. When it expires, `control.signal` is aborted and the attempt fails with a `DOMException` `"TimeoutError"`, which can be retried. |
-| `fallback` | `(lastError, ctx: FallbackContext) => F \| Promise<F>` | — | Called when the execution fails for good. Whatever it returns becomes the result of `attempt` (the type becomes `T \| F`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. `ctx` has `attempt` (attempts executed) and `maxAttempts`. |
+| `fallback` | `(lastError, ctx: FallbackContext) => R \| Promise<R>` | — | Called when the execution fails for good, with the last error and `ctx`: `failures` (attempts that failed), `attempt` (attempts executed) and `maxAttempts`. Whatever it returns becomes the result of `attempt` (the type becomes `T \| R`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. It can also be passed as the second argument of `attempt`, which takes priority. |
 | `waitForTask` | `boolean` | `true` | What `attempt` does when `signal` is aborted or `timeout` expires. `true`: aborts `control.signal` and waits for the task, returning whatever it returns or throws. `false`: rejects right away (with `TimeoutError` on a timeout), even if the task keeps running. |
 
 `RetryEvent` contains:
@@ -211,11 +271,17 @@ Fallback value when everything fails:
 ```ts
 const user = await resilience({
   maxAttempts: 3,
-  fallback: async (lastError) => {
-    console.error("Could not fetch the user", lastError);
+  fallback: (lastError, { failures }) => {
+    console.error(`Could not fetch the user after ${failures} failures`, lastError);
     return null;
   },
 }).attempt(({ signal }) => getUser(id, signal)); // User | null
+
+// or per call, as the second argument:
+const user2 = await resilience({ maxAttempts: 3 }).attempt(
+  ({ signal }) => getUser(id, signal),
+  () => null,
+); // User | null
 ```
 
 2 s timeout per attempt, only retry server errors:

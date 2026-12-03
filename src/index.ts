@@ -59,7 +59,7 @@ export interface DelayContext {
   readonly error: unknown;
 }
 
-export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
+export interface ResilienceOptions<F = never> extends LifecycleHooks {
   /**
    * Total de intentos, incluido el primero, antes de rechazar. `1` significa
    * sin reintentos. Por defecto `1`.
@@ -100,12 +100,15 @@ export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
    */
   waitForTask?: boolean;
   /**
-   * Se llama cuando la ejecución falla definitivamente (se agotaron los
-   * intentos o `retryable` devolvió `false`). Lo que devuelva pasa a ser el
-   * resultado de `attempt`; si lanza un error, `attempt` rechaza con ese error.
-   * No se llama cuando se aborta `signal`.
+   * Funciona como un `catch`, pero con más parámetros. Se llama cuando la
+   * ejecución falla definitivamente (se agotaron los intentos o `retryable`
+   * devolvió `false`). Recibe el último error y un
+   * `FallbackContext` con los fallos y los intentos. Lo que devuelva pasa a
+   * ser el resultado de `attempt`, cuyo tipo queda `T | F`. Si lanza un error,
+   * `attempt` rechaza con ese error. No se llama cuando se aborta `signal`. Un
+   * fallback pasado como segundo argumento de `attempt` tiene prioridad.
    */
-  fallback?: (lastError: unknown, context: FallbackContext) => F | Promise<F>;
+  fallback?: Fallback<F>;
 }
 
 /** Contexto común que reciben los hooks del ciclo de vida. */
@@ -155,7 +158,7 @@ type Hook<A extends unknown[]> = (...args: A) => void | Promise<void>;
  * Todos se esperan si devuelven una promesa. Si un hook lanza, `attempt`
  * rechaza con ese error.
  */
-export interface LifecycleHooks<F = never> {
+export interface LifecycleHooks {
   /** Antes del primer intento. */
   onStart?: Hook<[context: LifecycleContext]>;
   /** Antes de ejecutar cada intento (incluido el primero). */
@@ -171,18 +174,28 @@ export interface LifecycleHooks<F = never> {
   /** Cuando se aborta `signal`. */
   onAbort?: Hook<[reason: unknown, context: LifecycleContext]>;
   /** Siempre al final, con el resultado. */
-  onSettled?: Hook<[event: SettledEvent<unknown, F>]>;
+  onSettled?: Hook<[event: SettledEvent]>;
 }
 
 /** Datos que recibe `fallback`. */
 export interface FallbackContext {
+  /** Cantidad de intentos que fallaron. */
+  readonly failures: number;
   /** Intentos que se alcanzaron a ejecutar. */
   readonly attempt: number;
   /** Total de intentos permitidos, incluido el primero. */
   readonly maxAttempts: number;
-  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
-  readonly attempts: number;
 }
+
+/**
+ * Función de respaldo. Funciona como un `catch`, pero con más parámetros:
+ * recibe el último error y un `FallbackContext`, y lo que devuelva reemplaza
+ * al rechazo.
+ */
+export type Fallback<R> = (
+  lastError: unknown,
+  context: FallbackContext,
+) => R | Promise<R>;
 
 /** Datos que recibe `retryable`. */
 export interface RetryableContext {
@@ -194,10 +207,28 @@ export interface RetryableContext {
   readonly attempts: number;
 }
 
+/**
+ * Ejecutor con reintentos. `F` es el tipo del `fallback` de las opciones
+ * (`never` si no hay).
+ */
 export interface Resilience<F = never> {
+  /** Ejecuta `fn`. Si falla definitivamente, usa el `fallback` de las opciones. */
   attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F>;
+  /**
+   * Ejecuta `fn`. Si falla definitivamente, usa `fallback` (en lugar del de
+   * las opciones).
+   */
+  attempt<T, R>(
+    fn: (control: Control) => T | Promise<T>,
+    fallback: Fallback<R>,
+  ): Promise<T | R>;
   /** Alias de `attempt`, por consistencia con `execute` de las políticas. */
   execute<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F>;
+  /** Alias de `attempt`, por consistencia con `execute` de las políticas. */
+  execute<T, R>(
+    fn: (control: Control) => T | Promise<T>,
+    fallback: Fallback<R>,
+  ): Promise<T | R>;
 }
 
 const abortReason = (signal: AbortSignal): unknown =>
@@ -284,7 +315,7 @@ const createResilience = <F = never>(
 
   const run = async <T>(
     fn: (control: Control) => T | Promise<T>,
-    progress: { attempt: number },
+    progress: { attempt: number; failures: number },
   ): Promise<T> => {
     let lastError: unknown;
 
@@ -340,6 +371,7 @@ const createResilience = <F = never>(
         if (parentSignal?.aborted) {
           throw waitForTask ? error : abortReason(parentSignal);
         }
+        progress.failures++;
         if (timedOut) await onTimeout?.(legacy({ attempt, maxAttempts, timeout: timeout! }));
         const willRetry =
           attempt < maxAttempts &&
@@ -358,46 +390,54 @@ const createResilience = <F = never>(
     throw lastError;
   };
 
-  const attempt = async <T>(
-    fn: (control: Control) => T | Promise<T>,
-  ): Promise<T | F> => {
-    const progress = { attempt: 0 };
-    const context = (): LifecycleContext =>
-      legacy({ attempt: progress.attempt, maxAttempts });
+  const executor: Pick<Resilience<F>, "attempt"> = {
+    async attempt<T>(
+      fn: (control: Control) => T | Promise<T>,
+      fallbackArg?: Fallback<unknown>,
+    ): Promise<any> {
+      const fallback_ = fallbackArg ?? fallback;
+      const progress = { attempt: 0, failures: 0 };
+      const context = (): LifecycleContext =>
+        legacy({ attempt: progress.attempt, maxAttempts });
 
-    await onStart?.(context());
+      await onStart?.(context());
 
-    let value: T;
-    try {
-      value = await run(fn, progress);
-    } catch (error) {
-      // Cancelar no es un fallo: no se usa el fallback.
-      if (parentSignal?.aborted) {
-        await onAbortHook?.(error, context());
-        await onSettled?.(legacy({ status: "aborted", error, ...context() }));
-        throw error;
+      let value: T;
+      try {
+        value = await run(fn, progress);
+      } catch (error) {
+        // Cancelar no es un fallo: no se usa el fallback.
+        if (parentSignal?.aborted) {
+          await onAbortHook?.(error, context());
+          await onSettled?.(legacy({ status: "aborted", error, ...context() }));
+          throw error;
+        }
+        await onFailure?.(error, context());
+        if (!fallback_) {
+          await onSettled?.(legacy({ status: "failure", error, ...context() }));
+          throw error;
+        }
+        const recovered = await fallback_(error, {
+          failures: progress.failures,
+          attempt: progress.attempt,
+          maxAttempts,
+        });
+        await onSettled?.(legacy({
+          status: "fallback",
+          error,
+          value: recovered,
+          ...context(),
+        }));
+        return recovered;
       }
-      await onFailure?.(error, context());
-      if (!fallback) {
-        await onSettled?.(legacy({ status: "failure", error, ...context() }));
-        throw error;
-      }
-      const recovered = await fallback(error, context());
-      await onSettled?.(legacy({
-        status: "fallback",
-        error,
-        value: recovered,
-        ...context(),
-      }));
-      return recovered;
-    }
 
-    await onSuccess?.(value, context());
-    await onSettled?.(legacy({ status: "success", value, ...context() }));
-    return value;
+      await onSuccess?.(value, context());
+      await onSettled?.(legacy({ status: "success", value, ...context() }));
+      return value;
+    },
   };
 
-  return { attempt, execute: attempt };
+  return { attempt: executor.attempt, execute: executor.attempt };
 };
 
 /**
