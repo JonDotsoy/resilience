@@ -1,7 +1,7 @@
 {
   "name": "@jondotsoy/resilience",
   "version": "0.1.3",
-  "description": "Run a function with retries and cancellation through AbortSignal.",
+  "description": "Make flaky async code reliable: retries, backoff, timeouts, circuit breaker, bulkhead, throttle, cache, dedupe and fallback, built on AbortSignal. Zero dependencies.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
