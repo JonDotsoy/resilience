@@ -56,7 +56,7 @@ npm install @jondotsoy/resilience
 ```ts
 import { resilience } from "@jondotsoy/resilience";
 
-const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
+const res = await resilience({ maxAttempts: 3 }).attempt(({ signal }) =>
   fetch("https://api.example.com/data", { signal }),
 );
 ```
@@ -86,11 +86,11 @@ Unlike a `.catch`, it is not called when `signal` is aborted. A fallback passed 
 
 | Option     | Type                                         | Default     | Description                                                        |
 | ---------- | -------------------------------------------- | ----------- | ------------------------------------------------------------------ |
-| `attempts` | `number`                                     | `1`         | Number of attempts before rejecting. Must be an integer `>= 1`.    |
+| `maxAttempts` | `number`                                     | `1`         | Total attempts, including the first one, before rejecting. `1` means no retries. Must be an integer `>= 1`. Replaces `attempts`, which still works as a deprecated alias until 1.0. |
 | `signal`   | `AbortSignal`                                | —           | Cancels the running attempt and any pending retries.               |
 | `delay`    | `number \| (ctx: DelayContext) => number`     | `0`         | Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if `signal` is aborted. |
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
-| `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `attempts`. |
+| `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `maxAttempts`. |
 | `timeout`  | `number`                                     | —           | Maximum time in ms per attempt. When it expires, `control.signal` is aborted and the attempt fails with a `DOMException` `"TimeoutError"`, which can be retried. |
 | `fallback` | `(lastError, ctx: FallbackContext) => R \| Promise<R>` | — | Called when the execution fails for good, with the last error and `ctx`: `failures` (attempts that failed), `attempt` (attempts executed) and `maxAttempts`. Whatever it returns becomes the result of `attempt` (the type becomes `T \| R`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. It can also be passed as the second argument of `attempt`, which takes priority. |
 | `waitForTask` | `boolean` | `true` | What `attempt` does when `signal` is aborted or `timeout` expires. `true`: aborts `control.signal` and waits for the task, returning whatever it returns or throws. `false`: rejects right away (with `TimeoutError` on a timeout), even if the task keeps running. |
@@ -98,11 +98,11 @@ Unlike a `.catch`, it is not called when `signal` is aborted. A fallback passed 
 `RetryEvent` contains:
 
 - `attempt`: number of the attempt about to run (2, 3, ...).
-- `attempts`: total attempts allowed.
+- `maxAttempts`: total attempts allowed.
 - `error`: the error that caused the retry.
 - `delay`: milliseconds to wait before running again.
 
-`DelayContext` contains `attempt`, `attempts` and `error`.
+`DelayContext` contains `attempt`, `maxAttempts` and `error`.
 
 ## Lifecycle
 
@@ -117,23 +117,23 @@ onSettled
 
 | Hook        | Arguments                                          | When                                                                   |
 | ----------- | -------------------------------------------------- | ---------------------------------------------------------------------- |
-| `onStart`   | `{ attempt: 0, attempts }`                         | Before the first attempt.                                              |
-| `onAttempt` | `{ attempt, attempts, lastError }`                 | Before running each attempt, including the first.                      |
-| `onTimeout` | `{ attempt, attempts, timeout }`                   | When an attempt's `timeout` expires (before `onError`).                |
-| `onError`   | `(error, { attempt, attempts, willRetry })`        | Every time an attempt fails. `willRetry` tells whether another follows. |
-| `onRetry`   | `{ attempt, attempts, error, delay }`              | Before running again, before the wait.                                 |
-| `onSuccess` | `(value, { attempt, attempts })`                   | When an attempt succeeds.                                              |
-| `onFailure` | `(error, { attempt, attempts })`                   | When it fails for good, before `fallback`.                             |
-| `onAbort`   | `(reason, { attempt, attempts })`                  | When `signal` is aborted. Neither `onFailure` nor `fallback` is called. |
-| `onSettled` | `{ status, attempt, attempts, value?, error? }`    | Always, at the end. `status`: `"success"`, `"fallback"`, `"failure"` or `"aborted"`. |
+| `onStart`   | `{ attempt: 0, maxAttempts }`                         | Before the first attempt.                                              |
+| `onAttempt` | `{ attempt, maxAttempts, lastError }`                 | Before running each attempt, including the first.                      |
+| `onTimeout` | `{ attempt, maxAttempts, timeout }`                   | When an attempt's `timeout` expires (before `onError`).                |
+| `onError`   | `(error, { attempt, maxAttempts, willRetry })`        | Every time an attempt fails. `willRetry` tells whether another follows. |
+| `onRetry`   | `{ attempt, maxAttempts, error, delay }`              | Before running again, before the wait.                                 |
+| `onSuccess` | `(value, { attempt, maxAttempts })`                   | When an attempt succeeds.                                              |
+| `onFailure` | `(error, { attempt, maxAttempts })`                   | When it fails for good, before `fallback`.                             |
+| `onAbort`   | `(reason, { attempt, maxAttempts })`                  | When `signal` is aborted. Neither `onFailure` nor `fallback` is called. |
+| `onSettled` | `{ status, attempt, maxAttempts, value?, error? }`    | Always, at the end. `status`: `"success"`, `"fallback"`, `"failure"` or `"aborted"`. |
 
 Every hook is awaited if it returns a promise. If a hook throws, `attempt` rejects with that error.
 
 ```ts
 await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,
-  onAttempt: ({ attempt, attempts }) => console.log(`attempt ${attempt}/${attempts}`),
+  onAttempt: ({ attempt, maxAttempts }) => console.log(`attempt ${attempt}/${maxAttempts}`),
   onError: (error, { willRetry }) => console.warn("failed", error, { willRetry }),
   onSettled: ({ status, attempt }) => metrics.record("fetch_user", { status, attempt }),
 }).attempt(({ signal }) => getUser(id, signal));
@@ -145,7 +145,7 @@ The function receives a `control` object on each attempt:
 
 - `signal`: the attempt's `AbortSignal`. Pass it to `fetch` or any cancellable API. It is aborted when `options.signal` is aborted or when `options.timeout` expires.
 - `attempt`: number of the current attempt, starting at 1.
-- `attempts`: total attempts allowed.
+- `maxAttempts`: total attempts allowed.
 - `lastError`: error from the previous attempt (or `undefined` on the first one).
 
 ## Behavior
@@ -163,9 +163,9 @@ Report retries:
 
 ```ts
 await resilience({
-  attempts: 5,
-  onRetry: ({ attempt, attempts, error }) => {
-    console.warn(`Retry ${attempt}/${attempts}`, error);
+  maxAttempts: 5,
+  onRetry: ({ attempt, maxAttempts, error }) => {
+    console.warn(`Retry ${attempt}/${maxAttempts}`, error);
   },
 }).attempt(({ signal }) => fetch(url, { signal }));
 ```
@@ -182,7 +182,7 @@ There are two ways to set a time limit, and they can be combined:
 
 ```ts
 await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,                      // each attempt takes at most 2 s
   signal: AbortSignal.timeout(10_000), // and everything together, at most 10 s
   delay: 500,
@@ -239,7 +239,7 @@ const result = await resilience({ timeout: 1_000 }).attempt(
 
 ```ts
 const result = await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   delay: 1_000,
   signal: AbortSignal.timeout(10_000),
 }).attempt(async ({ signal }) => {
@@ -263,14 +263,14 @@ In short: `waitForTask` only changes whether the **running** task is awaited; an
 Wait 500 ms between attempts:
 
 ```ts
-await resilience({ attempts: 3, delay: 500 }).attempt(task);
+await resilience({ maxAttempts: 3, delay: 500 }).attempt(task);
 ```
 
 Fallback value when everything fails:
 
 ```ts
 const user = await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   fallback: (lastError, { failures }) => {
     console.error(`Could not fetch the user after ${failures} failures`, lastError);
     return null;
@@ -278,7 +278,7 @@ const user = await resilience({
 }).attempt(({ signal }) => getUser(id, signal)); // User | null
 
 // or per call, as the second argument:
-const user2 = await resilience({ attempts: 3 }).attempt(
+const user2 = await resilience({ maxAttempts: 3 }).attempt(
   ({ signal }) => getUser(id, signal),
   () => null,
 ); // User | null
@@ -294,7 +294,7 @@ class HttpError extends Error {
 }
 
 await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,
   retryable: (error) => !(error instanceof HttpError) || error.status >= 500,
 }).attempt(async ({ signal }) => {
@@ -319,7 +319,7 @@ Ready-made helpers for the `delay` option. All of them accept `{ maxDelay, jitte
 import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
 
 await resilience({
-  attempts: 5,
+  maxAttempts: 5,
   delay: exponentialBackoff(200, { maxDelay: 5_000, jitter: "full" }),
   onRetry: ({ attempt, delay }) => console.warn(`Retry ${attempt} in ${delay} ms`),
 }).attempt(task);
@@ -333,7 +333,7 @@ Every utility (backoffs, policies and errors) is also attached to the `resilienc
 import { resilience } from "@jondotsoy/resilience";
 
 await resilience({
-  attempts: 5,
+  maxAttempts: 5,
   delay: resilience.exponentialBackoff(200, { maxDelay: 5_000 }),
 }).attempt(task);
 
@@ -588,7 +588,7 @@ const pool = bulkhead({ maxConcurrent: 10 });
 const getData = () =>
   breaker.execute(() =>
     resilience({
-      attempts: 3,
+      maxAttempts: 3,
       timeout: 2_000,
       delay: exponentialBackoff(200),
     }).attempt(({ signal }) => pool.execute(() => fetch(url, { signal }), { signal })),
@@ -636,7 +636,7 @@ Declare `control` as the last, optional parameter. TypeScript does not let a dec
 ```ts
 class UsersApi {
   @resilient({
-    attempts: 3,
+    maxAttempts: 3,
     timeout: 2_000,
     delay: resilience.exponentialBackoff(200),
   })
@@ -662,7 +662,7 @@ If each object has its own `AbortController` (for example, to cancel everything 
 class Worker {
   readonly abort = new AbortController();
 
-  @resilient((self: Worker) => ({ attempts: 3, signal: self.abort.signal }))
+  @resilient((self: Worker) => ({ maxAttempts: 3, signal: self.abort.signal }))
   async process(job: Job, control?: Control) {
     // ...
   }
@@ -681,7 +681,7 @@ Policies like `circuitBreaker` or `bulkhead` are used inside the method with `ex
 const breaker = resilience.circuitBreaker({ failureThreshold: 5 });
 
 class PaymentsApi {
-  @resilient({ attempts: 3, delay: resilience.exponentialBackoff(200) })
+  @resilient({ maxAttempts: 3, delay: resilience.exponentialBackoff(200) })
   async charge(order: Order, control?: Control) {
     return breaker.execute(() =>
       fetch("https://payments.example.com/charge", {

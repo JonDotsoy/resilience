@@ -259,7 +259,7 @@ describe("composición", () => {
     const fn = mock(fail());
     const call = () =>
       breaker.execute(() =>
-        resilience({ attempts: 2 }).attempt(() => pool.execute(fn)),
+        resilience({ maxAttempts: 2 }).attempt(() => pool.execute(fn)),
       );
     await expect(call()).rejects.toThrow("boom");
     expect(fn).toHaveBeenCalledTimes(2);

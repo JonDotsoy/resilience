@@ -5,10 +5,11 @@ import {
   fixedBackoff,
   linearBackoff,
 } from "./backoff.js";
+import type { DelayContext } from "./index.js";
 
 // El contexto de `delay` empieza en attempt 2 (primer reintento).
-const series = (fn: (c: { attempt: number; attempts: number; error: unknown }) => number, n = 5) =>
-  Array.from({ length: n }, (_, i) => fn({ attempt: i + 2, attempts: n + 1, error: null }));
+const series = (fn: (c: DelayContext) => number, n = 5) =>
+  Array.from({ length: n }, (_, i) => fn({ attempt: i + 2, maxAttempts: n + 1, attempts: n + 1, error: null }));
 
 describe("backoff", () => {
   test("fixed", () => {
@@ -40,7 +41,7 @@ describe("backoff", () => {
     }
     const fn = fixedBackoff(100, { jitter: "full" });
     for (let i = 0; i < 50; i++) {
-      const d = fn({ attempt: 2, attempts: 3, error: null });
+      const d = fn({ attempt: 2, maxAttempts: 3, attempts: 3, error: null });
       expect(d).toBeGreaterThanOrEqual(0);
       expect(d).toBeLessThanOrEqual(100);
     }
@@ -49,7 +50,7 @@ describe("backoff", () => {
   test("jitter equal queda entre la mitad y el delay", () => {
     const fn = fixedBackoff(100, { jitter: "equal" });
     for (let i = 0; i < 50; i++) {
-      const d = fn({ attempt: 2, attempts: 3, error: null });
+      const d = fn({ attempt: 2, maxAttempts: 3, attempts: 3, error: null });
       expect(d).toBeGreaterThanOrEqual(50);
       expect(d).toBeLessThanOrEqual(100);
     }

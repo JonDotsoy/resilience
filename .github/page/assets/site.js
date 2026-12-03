@@ -581,32 +581,32 @@
     var log = document.getElementById("lc-log"), loop = document.getElementById("lc-loop");
     var hooks = {}; root.querySelectorAll("[data-hook]").forEach(function (el) { hooks[el.dataset.hook] = el; });
     var N = 3, kind = "retry", gen = 0;
-    function ctx(a) { return "{ attempt: " + a + ", attempts: " + N + " }"; }
+    function ctx(a) { return "{ attempt: " + a + ", maxAttempts: " + N + " }"; }
     function build(k) {
       var ev = [{ h: "onStart", a: ctx(0) }];
-      function att(a, last) { ev.push({ h: "onAttempt", a: "{ attempt: " + a + ", attempts: " + N + ", lastError: " + (last || "undefined") + " }", att: a }); }
-      function retry(a, err, ms) { ev.push({ h: "onRetry", a: "{ attempt: " + a + ", attempts: " + N + ", error: " + err + ", delay: " + ms + " }", att: a - 1 }); }
-      function error(a, err, will) { ev.push({ h: "onError", a: "(" + err + ", { attempt: " + a + ", attempts: " + N + ", willRetry: " + will + " })", att: a }); }
-      if (k === "ok") { att(1); ev.push({ h: "onSuccess", a: "(value, " + ctx(1) + ")" }); ev.push({ h: "onSettled", a: '{ status: "success", attempt: 1, attempts: ' + N + ", value }", end: t("attempt() resolves with value", "attempt() resuelve con value") }); }
+      function att(a, last) { ev.push({ h: "onAttempt", a: "{ attempt: " + a + ", maxAttempts: " + N + ", lastError: " + (last || "undefined") + " }", att: a }); }
+      function retry(a, err, ms) { ev.push({ h: "onRetry", a: "{ attempt: " + a + ", maxAttempts: " + N + ", error: " + err + ", delay: " + ms + " }", att: a - 1 }); }
+      function error(a, err, will) { ev.push({ h: "onError", a: "(" + err + ", { attempt: " + a + ", maxAttempts: " + N + ", willRetry: " + will + " })", att: a }); }
+      if (k === "ok") { att(1); ev.push({ h: "onSuccess", a: "(value, " + ctx(1) + ")" }); ev.push({ h: "onSettled", a: '{ status: "success", attempt: 1, maxAttempts: ' + N + ", value }", end: t("attempt() resolves with value", "attempt() resuelve con value") }); }
       else if (k === "retry" || k === "timeout") {
         att(1);
         var err = k === "timeout" ? "TimeoutError" : "Error";
-        if (k === "timeout") ev.push({ h: "onTimeout", a: "{ attempt: 1, attempts: " + N + ", timeout: 2000 }", att: 1 });
+        if (k === "timeout") ev.push({ h: "onTimeout", a: "{ attempt: 1, maxAttempts: " + N + ", timeout: 2000 }", att: 1 });
         error(1, err, true); retry(2, err, 200); att(2, err);
         ev.push({ h: "onSuccess", a: "(value, " + ctx(2) + ")" });
-        ev.push({ h: "onSettled", a: '{ status: "success", attempt: 2, attempts: ' + N + ", value }", end: t("attempt() resolves with value", "attempt() resuelve con value") });
+        ev.push({ h: "onSettled", a: '{ status: "success", attempt: 2, maxAttempts: ' + N + ", value }", end: t("attempt() resolves with value", "attempt() resuelve con value") });
       } else if (k === "fail" || k === "fallback") {
         for (var a = 1; a <= N; a++) { att(a, a > 1 ? "Error" : ""); error(a, "Error", a < N); if (a < N) retry(a + 1, "Error", 200 * Math.pow(2, a - 1)); }
         ev.push({ h: "onFailure", a: "(Error, " + ctx(N) + ")" });
         if (k === "fallback") {
           ev.push({ note: "fallback(Error, { failures: " + N + ", attempt: " + N + ", maxAttempts: " + N + " })" + t(" returns cachedData", " devuelve cachedData") });
-          ev.push({ h: "onSettled", a: '{ status: "fallback", attempt: ' + N + ", attempts: " + N + ", error, value: cachedData }", end: t("attempt() resolves with cachedData", "attempt() resuelve con cachedData") });
-        } else ev.push({ h: "onSettled", a: '{ status: "failure", attempt: ' + N + ", attempts: " + N + ", error }", end: t("attempt() rejects with the last Error", "attempt() rechaza con el último Error") });
+          ev.push({ h: "onSettled", a: '{ status: "fallback", attempt: ' + N + ", maxAttempts: " + N + ", error, value: cachedData }", end: t("attempt() resolves with cachedData", "attempt() resuelve con cachedData") });
+        } else ev.push({ h: "onSettled", a: '{ status: "failure", attempt: ' + N + ", maxAttempts: " + N + ", error }", end: t("attempt() rejects with the last Error", "attempt() rechaza con el último Error") });
       } else {
         att(1);
         ev.push({ note: t("signal.abort() while attempt 1 runs: no onError, no retry", "signal.abort() mientras corre el intento 1: sin onError, sin reintento") });
         ev.push({ h: "onAbort", a: "(reason, " + ctx(1) + ")" });
-        ev.push({ h: "onSettled", a: '{ status: "aborted", attempt: 1, attempts: ' + N + ", error }", end: t("attempt() rejects, without fallback", "attempt() rechaza, sin fallback") });
+        ev.push({ h: "onSettled", a: '{ status: "aborted", attempt: 1, maxAttempts: ' + N + ", error }", end: t("attempt() rejects, without fallback", "attempt() rechaza, sin fallback") });
       }
       return ev;
     }
@@ -697,7 +697,7 @@
       var opts = [];
       if (o.max) opts.push("maxDelay: " + lit(o.max));
       if (o.jit) opts.push('jitter: "' + o.jit + '"');
-      var src = "resilience({\n  attempts: " + o.att + ",\n  delay: " + NAME[o.fn] + "(" + o.ms + (opts.length ? ", { " + opts.join(", ") + " }" : "") + "),\n}).attempt(task);";
+      var src = "resilience({\n  maxAttempts: " + o.att + ",\n  delay: " + NAME[o.fn] + "(" + o.ms + (opts.length ? ", { " + opts.join(", ") + " }" : "") + "),\n}).attempt(task);";
       document.getElementById("bo-code").innerHTML = highlight(src);
       // Timeline: attempt, wait, attempt, ...
       var total = RUN * o.att + draws.reduce(function (s, d) { return s + d.v; }, 0), t = 0, html = "";

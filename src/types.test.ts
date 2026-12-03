@@ -67,7 +67,7 @@ describe("tipos de attempt", () => {
   });
 
   test("una función async no anida la promesa", () => {
-    const pending = resilience({ attempts: 3 }).attempt(
+    const pending = resilience({ maxAttempts: 3 }).attempt(
       async (): Promise<User> => user,
     );
     expectTypeOf(pending).toEqualTypeOf<Promise<User>>();
@@ -78,7 +78,7 @@ describe("tipos de attempt", () => {
       expectTypeOf(control).toEqualTypeOf<Control>();
       expectTypeOf(control.signal).toEqualTypeOf<AbortSignal>();
       expectTypeOf(control.attempt).toEqualTypeOf<number>();
-      expectTypeOf(control.attempts).toEqualTypeOf<number>();
+      expectTypeOf(control.maxAttempts).toEqualTypeOf<number>();
       expectTypeOf(control.lastError).toEqualTypeOf<unknown>();
       return null;
     });
@@ -302,8 +302,8 @@ describe("tipos de las opciones", () => {
     expectTypeOf(resilience).toBeCallableWith({});
   });
 
-  test("attempts, signal, timeout y waitForTask", () => {
-    expectTypeOf<ResilienceOptions["attempts"]>().toEqualTypeOf<
+  test("maxAttempts, signal, timeout y waitForTask", () => {
+    expectTypeOf<ResilienceOptions["maxAttempts"]>().toEqualTypeOf<
       number | undefined
     >();
     expectTypeOf<ResilienceOptions["signal"]>().toEqualTypeOf<
@@ -316,8 +316,8 @@ describe("tipos de las opciones", () => {
       boolean | undefined
     >();
     compileOnly(() => {
-      // @ts-expect-error attempts es un número
-      resilience({ attempts: "3" });
+      // @ts-expect-error maxAttempts es un número
+      resilience({ maxAttempts: "3" });
     });
     compileOnly(() => {
       // @ts-expect-error signal es un AbortSignal
@@ -335,7 +335,7 @@ describe("tipos de las opciones", () => {
       delay: (context) => {
         expectTypeOf(context).toEqualTypeOf<DelayContext>();
         expectTypeOf(context.attempt).toEqualTypeOf<number>();
-        expectTypeOf(context.attempts).toEqualTypeOf<number>();
+        expectTypeOf(context.maxAttempts).toEqualTypeOf<number>();
         expectTypeOf(context.error).toEqualTypeOf<unknown>();
         return 100;
       },
@@ -572,7 +572,7 @@ describe("tipos de las políticas", () => {
 
   test("las políticas se combinan con attempt", () => {
     const breaker = circuitBreaker();
-    const r = resilience({ attempts: 3 }).attempt(({ signal }) =>
+    const r = resilience({ maxAttempts: 3 }).attempt(({ signal }) =>
       breaker.execute(async (): Promise<User> => {
         expectTypeOf(signal).toEqualTypeOf<AbortSignal>();
         return user;
