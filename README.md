@@ -6,6 +6,21 @@ Networks drop packets, APIs rate-limit you, databases have bad seconds and third
 
 📖 **Docs and interactive playgrounds:** [jondotsoy.github.io/resilience](https://jondotsoy.github.io/resilience/)
 
+```ts
+import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
+
+const user = await resilience({
+  attempts: 3, // try up to 3 times
+  timeout: 2_000, // give each attempt 2 seconds
+  delay: exponentialBackoff(200), // wait 200 ms, then 400 ms between attempts
+  fallback: () => ({ id: "guest", name: "Guest" }), // if everything fails
+}).attempt(async ({ signal }) => {
+  const res = await fetch("https://api.example.com/me", { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});
+```
+
 ## What's inside
 
 | Pattern | What it does for you |
