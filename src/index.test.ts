@@ -1,10 +1,22 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
+  DEFAULT_MAX_ATTEMPTS,
+  defaultDelay,
   exponentialBackoff,
   resilience,
   type FallbackContext,
   type RetryEvent,
 } from "./index.js";
+
+// El backoff por defecto usa jitter "full" (Math.random() * delay). Con
+// Math.random() en 0 los reintentos no esperan y los tests siguen rápidos.
+let random: ReturnType<typeof spyOn<Math, "random">>;
+beforeEach(() => {
+  random = spyOn(Math, "random").mockReturnValue(0);
+});
+afterEach(() => {
+  random.mockRestore();
+});
 
 describe("resilience", () => {
   test("devuelve el valor de la función", async () => {
@@ -12,12 +24,66 @@ describe("resilience", () => {
     expect(await resilience().attempt(async () => "ok")).toBe("ok");
   });
 
-  test("por defecto hace 1 intento", async () => {
-    const fn = mock(() => {
-      throw new Error("boom");
+  describe("valores por defecto", () => {
+    test("sin opciones hace 4 intentos", async () => {
+      const fn = mock(() => {
+        throw new Error("boom");
+      });
+      await expect(resilience().attempt(fn)).rejects.toThrow("boom");
+      expect(fn).toHaveBeenCalledTimes(4);
+      expect(DEFAULT_MAX_ATTEMPTS).toBe(4);
     });
-    await expect(resilience().attempt(fn)).rejects.toThrow("boom");
-    expect(fn).toHaveBeenCalledTimes(1);
+
+    test("sin opciones espera con backoff exponencial de 200 ms y jitter full", async () => {
+      // Con jitter "full" el delay es Math.random() * (200 · 2^(n-1)).
+      random.mockReturnValue(0.001);
+      const delays: number[] = [];
+      await expect(
+        resilience({ onRetry: ({ delay }) => void delays.push(delay) }).attempt(() => {
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(delays.map((d) => Math.round(d * 1000))).toEqual([200, 400, 800]);
+    });
+
+    test("defaultDelay va de 0 a 200, 400, 800 ms", () => {
+      const delayOf = (attempt: number) =>
+        defaultDelay({ attempt, maxAttempts: 4, attempts: 4, error: undefined });
+      random.mockReturnValue(0);
+      expect([2, 3, 4].map(delayOf)).toEqual([0, 0, 0]);
+      random.mockReturnValue(0.5);
+      expect([2, 3, 4].map(delayOf)).toEqual([100, 200, 400]);
+    });
+
+    test("maxAttempts: 1 desactiva los reintentos", async () => {
+      const fn = mock(() => {
+        throw new Error("boom");
+      });
+      await expect(resilience({ maxAttempts: 1 }).attempt(fn)).rejects.toThrow("boom");
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    test("un delay explícito reemplaza al backoff por defecto", async () => {
+      const delays: number[] = [];
+      await resilience({ delay: 0, onRetry: ({ delay }) => void delays.push(delay) }).attempt(
+        ({ attempt }) => {
+          if (attempt < 4) throw new Error("x");
+        },
+      );
+      expect(delays).toEqual([0, 0, 0]);
+    });
+
+    test("solo maxAttempts mantiene el backoff por defecto", async () => {
+      random.mockReturnValue(0.001);
+      const delays: number[] = [];
+      await resilience({
+        maxAttempts: 2,
+        onRetry: ({ delay }) => void delays.push(delay),
+      }).attempt(({ attempt }) => {
+        if (attempt < 2) throw new Error("x");
+      });
+      expect(delays.map((d) => Math.round(d * 1000))).toEqual([200]);
+    });
   });
 
   test("reintenta hasta `maxAttempts` y rechaza con el último error", async () => {
@@ -60,7 +126,7 @@ describe("resilience", () => {
   test("onRetry se llama antes de cada reejecución", async () => {
     const events: RetryEvent[] = [];
     const errors = [new Error("a"), new Error("b")];
-    await resilience({ maxAttempts: 3, onRetry: (e) => void events.push(e) }).attempt(
+    await resilience({ maxAttempts: 3, delay: 0, onRetry: (e) => void events.push(e) }).attempt(
       ({ attempt }) => {
         if (attempt <= 2) throw errors[attempt - 1];
         return "ok";
@@ -282,7 +348,7 @@ describe("resilience", () => {
     const onAbort = mock((_event: Event) => {});
     let reason: unknown;
     await expect(
-      resilience({ waitForTask: false, timeout: 20 }).attempt(({ signal }) => {
+      resilience({ maxAttempts: 1, waitForTask: false, timeout: 20 }).attempt(({ signal }) => {
         signal.addEventListener("abort", (event) => {
           reason = signal.reason;
           onAbort(event);
@@ -586,7 +652,7 @@ describe("waitForTask", () => {
 
   test("waitForTask: false, timeout rechaza en el momento con TimeoutError", async () => {
     const start = performance.now();
-    const error = await resilience({ waitForTask: false, timeout: 20 })
+    const error = await resilience({ maxAttempts: 1, waitForTask: false, timeout: 20 })
       .attempt(stubborn(200))
       .catch((e: unknown) => e);
     expect((error as DOMException).name).toBe("TimeoutError");
@@ -896,7 +962,7 @@ describe("hooks del ciclo de vida", () => {
   test("onTimeout se llama antes de onError", async () => {
     const { log, hooks } = recorder();
     await expect(
-      resilience({ waitForTask: false, timeout: 10, ...hooks }).attempt(() => new Promise(() => {})),
+      resilience({ maxAttempts: 1, waitForTask: false, timeout: 10, ...hooks }).attempt(() => new Promise(() => {})),
     ).rejects.toThrow();
     expect(log.slice(1, 4)).toEqual([
       "attempt 1",
@@ -909,6 +975,7 @@ describe("hooks del ciclo de vida", () => {
     const settled = mock((_e: unknown) => {});
     const onFailure = mock(() => {});
     const result = await resilience({
+      maxAttempts: 1,
       fallback: () => "default",
       onFailure,
       onSettled: settled,
@@ -938,7 +1005,7 @@ describe("hooks del ciclo de vida", () => {
       ),
     ).rejects.toThrow("cancelado");
     expect(log).toEqual([
-      "start 0/1",
+      "start 0/4",
       "attempt 1",
       "abort cancelado",
       "settled aborted 1",

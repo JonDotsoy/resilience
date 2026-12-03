@@ -82,13 +82,30 @@ await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttemp
 
 Unlike a `.catch`, it is not called when `signal` is aborted. A fallback passed as the second argument of `attempt` takes priority over the `fallback` option.
 
+### Defaults
+
+With no options, `resilience()` already retries: up to **4 attempts** (the first one plus 3 retries), waiting with an exponential backoff of **200 ms** and **full jitter** between them (a random wait between 0 and 200 ms, then up to 400 ms, then up to 800 ms).
+
+```ts
+// These two are the same:
+await resilience().attempt(fn);
+await resilience({
+  maxAttempts: 4,
+  delay: exponentialBackoff(200, { jitter: "full" }),
+}).attempt(fn);
+```
+
+Each default can be overridden on its own: `maxAttempts: 1` turns retries off, and `delay: 0` retries without waiting. The values are exported as `DEFAULT_MAX_ATTEMPTS` and `defaultDelay`.
+
+> In 0.1.x the defaults were `maxAttempts: 1` and `delay: 0` (no retries). To keep that behavior, pass `{ maxAttempts: 1 }`.
+
 ## Options
 
 | Option     | Type                                         | Default     | Description                                                        |
 | ---------- | -------------------------------------------- | ----------- | ------------------------------------------------------------------ |
-| `maxAttempts` | `number`                                     | `1`         | Total attempts, including the first one, before rejecting. `1` means no retries. Must be an integer `>= 1`. Replaces `attempts`, which still works as a deprecated alias until 1.0. |
+| `maxAttempts` | `number`                                     | `4`         | Total attempts, including the first one, before rejecting. `1` means no retries. Must be an integer `>= 1`. Replaces `attempts`, which still works as a deprecated alias until 1.0. |
 | `signal`   | `AbortSignal`                                | —           | Cancels the running attempt and any pending retries.               |
-| `delay`    | `number \| (ctx: DelayContext) => number`     | `0`         | Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if `signal` is aborted. |
+| `delay`    | `number \| (ctx: DelayContext) => number`     | `exponentialBackoff(200, { jitter: "full" })` | Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if `signal` is aborted. |
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
 | `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `maxAttempts`. |
 | `timeout`  | `number`                                     | —           | Maximum time in ms per attempt. When it expires, `control.signal` is aborted and the attempt fails with a `DOMException` `"TimeoutError"`, which can be retried. |
@@ -197,7 +214,7 @@ Aborting only **notifies** the task: if the task ignores `control.signal`, it ma
 
 ```ts
 // waitForTask: false: rejects as soon as the timeout expires or the signal is aborted.
-await resilience({ timeout: 1_000, waitForTask: false }).attempt(task);
+await resilience({ maxAttempts: 1, timeout: 1_000, waitForTask: false }).attempt(task);
 // → TimeoutError after one second, even if `task` keeps running.
 
 // Default (waitForTask: true): aborts control.signal but waits for the task to finish.
