@@ -214,19 +214,29 @@ await resilience(options).attempt(fn).catch((lastError) => recover(lastError));
 await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttempts }) =>
   recover(lastError),
 );</code></pre></div>
+      <h4 class="sub" id="defaults">Defaults</h4>
+      <p>With no options, <code>resilience()</code> already retries: up to <b>4 attempts</b> (the first one plus 3 retries), waiting with an exponential backoff of <b>200 ms</b> and <b>full jitter</b> between them (a random wait between 0 and 200 ms, then up to 400 ms, then up to 800 ms).</p>
+<div class="code"><pre data-hl><code>// These two are the same:
+await resilience().attempt(fn);
+await resilience({
+  maxAttempts: 4,
+  delay: exponentialBackoff(200, { jitter: "full" }),
+}).attempt(fn);</code></pre></div>
+      <p>Each default can be overridden on its own: <code>maxAttempts: 1</code> turns retries off, and <code>delay: 0</code> retries without waiting. The values are exported as <code>DEFAULT_MAX_ATTEMPTS</code> and <code>defaultDelay</code>.</p>
+      <div class="note"><p>In 0.1.x the defaults were <code>maxAttempts: 1</code> and <code>delay: 0</code> (no retries). To keep that behavior, pass <code>{ maxAttempts: 1 }</code>.</p></div>
     </section>
 
     <!-- OPTIONS -->
     <section id="options">
       <h2>Options<a class="anchor" href="#options">#</a></h2>
-      <p class="section-lede">Every option is optional. With no options, the function runs once. The lifecycle hooks are listed at the end of the table.</p>
+      <p class="section-lede">Every option is optional. With no options, it makes up to 4 attempts with an exponential backoff (see <a href="#defaults">Defaults</a>). The lifecycle hooks are listed at the end of the table.</p>
       <div class="table-wrap"><table class="opts">
         <colgroup><col style="width:16%"><col style="width:32%"><col style="width:12%"><col style="width:40%"></colgroup>
         <thead><tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>maxAttempts</code></td><td class="type"><code>number</code></td><td class="def"><code>1</code></td><td>Total attempts, including the first one, before rejecting. <code>1</code> means no retries. Must be an integer <code>&gt;= 1</code>. Replaces <code>attempts</code>, which still works as a deprecated alias until 1.0.</td></tr>
+          <tr><td><code>maxAttempts</code></td><td class="type"><code>number</code></td><td class="def"><code>4</code></td><td>Total attempts, including the first one, before rejecting. <code>1</code> means no retries. Must be an integer <code>&gt;= 1</code>. Replaces <code>attempts</code>, which still works as a deprecated alias until 1.0.</td></tr>
           <tr><td><code>signal</code></td><td class="type"><code>AbortSignal</code></td><td class="def">—</td><td>Cancels the running attempt and any pending retries.</td></tr>
-          <tr><td><code>delay</code></td><td class="type"><code>number | (ctx: DelayContext) =&gt; number</code></td><td class="def"><code>0</code></td><td>Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if <code>signal</code> is aborted.</td></tr>
+          <tr><td><code>delay</code></td><td class="type"><code>number | (ctx: DelayContext) =&gt; number</code></td><td class="def"><code>exponentialBackoff(200, { jitter: "full" })</code></td><td>Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if <code>signal</code> is aborted.</td></tr>
           <tr><td><code>retryable</code></td><td class="type"><code>(error, ctx: RetryableContext) =&gt; boolean | Promise&lt;boolean&gt;</code></td><td class="def">retries everything</td><td>If it returns <code>false</code>, rejects immediately with that error without retrying. <code>ctx</code> has <code>attempt</code> (the one that failed) and <code>maxAttempts</code>.</td></tr>
           <tr><td><code>timeout</code></td><td class="type"><code>number</code></td><td class="def">—</td><td>Maximum time in ms per attempt. When it expires, <code>control.signal</code> is aborted and the attempt fails with a <code>DOMException</code> <code>"TimeoutError"</code>, which can be retried.</td></tr>
           <tr><td><code>fallback</code></td><td class="type"><code>(lastError, ctx: FallbackContext) =&gt; R | Promise&lt;R&gt;</code></td><td class="def">—</td><td>Called when the execution fails for good, with the last error and <code>ctx</code>: <code>failures</code> (attempts that failed), <code>attempt</code> (attempts executed) and <code>maxAttempts</code>. Its return value becomes the result of <code>attempt</code> (the type becomes <code>T | R</code>). If it throws, <code>attempt</code> rejects with that error. Not called when <code>signal</code> is aborted. It can also be passed as the second argument of <code>attempt</code>, which takes priority.</td></tr>
@@ -355,7 +365,7 @@ await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttemp
       <h2>Wait for the task or not?<a class="anchor" href="#wait-for-task">#</a></h2>
       <p class="section-lede">Aborting only <strong>notifies</strong> the task. If the task ignores <code>control.signal</code>, it may keep running. <code>waitForTask</code> decides what the <code>await</code> on <code>.attempt()</code> does.</p>
 <div class="code"><pre data-hl><code>// waitForTask: false: rejects as soon as the timeout expires or the signal is aborted.
-await resilience({ timeout: 1_000, waitForTask: false }).attempt(task);
+await resilience({ maxAttempts: 1, timeout: 1_000, waitForTask: false }).attempt(task);
 // → TimeoutError after one second, even if `task` keeps running.
 
 // Default (waitForTask: true): aborts control.signal but waits for the task to finish.

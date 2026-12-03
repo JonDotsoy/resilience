@@ -7,11 +7,13 @@ import { describe, expectTypeOf, test } from "bun:test";
 import resilience, {
   BulkheadRejectedError,
   CircuitOpenError,
+  DEFAULT_MAX_ATTEMPTS,
   ThrottleError,
   bulkhead,
   cache,
   circuitBreaker,
   dedupe,
+  defaultDelay,
   exponentialBackoff,
   fibonacciBackoff,
   fixedBackoff,
@@ -616,5 +618,17 @@ describe("tipos de los errores", () => {
     if (error instanceof ThrottleError) {
       expectTypeOf(error).toEqualTypeOf<ThrottleError>();
     }
+  });
+});
+
+describe("valores por defecto", () => {
+  test("DEFAULT_MAX_ATTEMPTS es number y defaultDelay es un DelayFn", () => {
+    expectTypeOf(DEFAULT_MAX_ATTEMPTS).toEqualTypeOf<number>();
+    expectTypeOf(defaultDelay).toEqualTypeOf<DelayFn>();
+  });
+
+  test("defaultDelay se puede pasar o componer en la opción delay", () => {
+    resilience({ delay: defaultDelay });
+    resilience({ delay: (ctx) => Math.min(defaultDelay(ctx), 1_000) });
   });
 });

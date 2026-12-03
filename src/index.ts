@@ -3,6 +3,7 @@ import {
   fibonacciBackoff,
   fixedBackoff,
   linearBackoff,
+  type DelayFn,
 } from "./backoff.js";
 import { circuitBreaker } from "./circuit-breaker.js";
 import { bulkhead } from "./bulkhead.js";
@@ -62,7 +63,7 @@ export interface DelayContext {
 export interface ResilienceOptions<F = never> extends LifecycleHooks {
   /**
    * Total de intentos, incluido el primero, antes de rechazar. `1` significa
-   * sin reintentos. Por defecto `1`.
+   * sin reintentos. Por defecto `4`.
    */
   maxAttempts?: number;
   /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
@@ -71,7 +72,8 @@ export interface ResilienceOptions<F = never> extends LifecycleHooks {
   signal?: AbortSignal;
   /**
    * Milisegundos a esperar entre intentos. Puede ser un número fijo o una
-   * función para calcularlo (por ejemplo, backoff exponencial). Por defecto `0`.
+   * función para calcularlo (por ejemplo, backoff exponencial). Por defecto
+   * `exponentialBackoff(200, { jitter: "full" })`: hasta 200 ms, 400 ms, 800 ms...
    */
   delay?: number | ((context: DelayContext) => number);
   /** Se llama cada vez que la función se va a reejecutar, antes de la espera. */
@@ -237,6 +239,12 @@ const abortReason = (signal: AbortSignal): unknown =>
 const timeoutError = (ms: number) =>
   new DOMException(`The attempt timed out after ${ms} ms`, "TimeoutError");
 
+/** Intentos por defecto, incluido el primero. */
+export const DEFAULT_MAX_ATTEMPTS: number = 4;
+
+/** Delay por defecto: backoff exponencial de 200 ms con jitter `"full"`. */
+export const defaultDelay: DelayFn = exponentialBackoff(200, { jitter: "full" });
+
 const assertDelay = (ms: number): number => {
   if (!Number.isFinite(ms) || ms < 0) {
     throw new RangeError(`delay must be a finite number >= 0, received ${ms}`);
@@ -283,7 +291,7 @@ const legacy = <T extends { maxAttempts: number }>(
 const createResilience = <F = never>(
   options: ResilienceOptions<F> = {},
 ): Resilience<F> => {
-  const maxAttempts = options.maxAttempts ?? options.attempts ?? 1;
+  const maxAttempts = options.maxAttempts ?? options.attempts ?? DEFAULT_MAX_ATTEMPTS;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new RangeError(
       `options.maxAttempts must be an integer >= 1, received ${maxAttempts}`,
@@ -295,7 +303,7 @@ const createResilience = <F = never>(
     retryable,
     timeout,
     fallback,
-    delay = 0,
+    delay = defaultDelay,
     waitForTask = true,
     onStart,
     onAttempt,
