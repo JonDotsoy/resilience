@@ -357,7 +357,7 @@ table.opts tr.group td span { display: block; font-weight: 400; font-size: 13px;
 .lifecycle .loop[data-att]::after { content: "attempt " attr(data-att); position: absolute; top: -9px; right: 10px; background: var(--surface); padding: 0 6px; font-size: 11px; color: var(--accent); }
 html[lang="es"] .lifecycle .loop::before { content: "cada intento"; }
 html[lang="es"] .lifecycle .loop[data-att]::after { content: "intento " attr(data-att); }
-.lc-log { margin: 0; padding: 10px 16px 14px 44px; border-top: 1px solid var(--line); font: 12.5px/1.75 var(--mono); color: var(--muted); min-height: 3.6em; max-height: 260px; overflow-y: auto; }
+.lc-log { margin: 0; padding: 10px 16px 14px 44px; border-top: 1px solid var(--line); font: 12.5px/1.75 var(--mono); color: var(--muted); height: 260px; overflow-y: auto; }
 .lc-log li { max-width: none; }
 .lc-log li b { color: var(--accent); font-weight: 500; }
 .lc-log li.new { animation: fade-in .3s ease both; }
