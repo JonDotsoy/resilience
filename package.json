@@ -1,6 +1,6 @@
 {
   "name": "@jondotsoy/resilience",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Make flaky async code reliable: retries, backoff, timeouts, circuit breaker, bulkhead, throttle, cache, dedupe and fallback, built on AbortSignal. Zero dependencies.",
   "type": "module",
   "main": "./dist/index.js",
