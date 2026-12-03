@@ -48,7 +48,7 @@
       "url": "https://jondotsoy.github.io/resilience/",
       "codeRepository": "https://github.com/JonDotsoy/resilience",
       "programmingLanguage": ["TypeScript", "JavaScript"],
-      "version": "0.1.3",
+      "version": "0.1.4",
       "license": "https://opensource.org/licenses/MIT",
       "keywords": ["retry", "backoff", "timeout", "AbortSignal", "circuit breaker", "bulkhead", "fallback"],
       "image": "https://jondotsoy.github.io/resilience/og-image.png",
@@ -89,7 +89,7 @@
         <rect x="9" y="9" width="5" height="8" rx="2" fill="var(--fail)" opacity=".75"/>
         <rect x="18" y="9" width="7" height="8" rx="2" fill="var(--ok)"/>
       </svg>
-      resilience <small>v0.1.3</small>
+      resilience <small>v0.1.4</small>
     </a>
     <nav aria-label="Principal">
       <a href="#usage">Guía</a>
@@ -118,6 +118,7 @@
     <div class="nav-head"><b>Contenido</b><button class="nav-close" id="nav-close" type="button" aria-label="Cerrar contenido">×</button></div>
     <h4>Guía</h4>
     <ul>
+      <li><a href="#intro">Introducción</a></li>
       <li><a href="#usage">Uso</a></li>
       <li><a href="#options">Opciones</a></li>
       <li><a href="#lifecycle">Hooks del ciclo de vida</a></li>
@@ -147,6 +148,46 @@
   <div class="nav-backdrop" id="nav-backdrop" hidden></div>
   <main id="content" tabindex="-1">
     <h1 class="sr-only">resilience: reintentos, timeouts y circuit breakers para TypeScript</h1>
+    <!-- INTRO -->
+    <section id="intro">
+      <h2>Introducción<a class="anchor" href="#intro">#</a></h2>
+      <p class="section-lede"><strong>Haz confiable el código asíncrono inestable, con piezas pequeñas y combinables.</strong> Reintentos, timeouts, circuit breakers y más para TypeScript y JavaScript, construidos sobre el <code>AbortSignal</code> estándar. Sin dependencias.</p>
+      <p>Las redes pierden paquetes, las APIs te limitan, las bases de datos tienen malos segundos y los servicios de terceros se caen. La mayoría de las veces una llamada fallida solo necesita otro intento, un plazo, o una forma de dejar de golpear a un servicio que ya está sufriendo. <code>@jondotsoy/resilience</code> te da esas herramientas sin traer un framework: envuelve cualquier función que devuelva un valor o una promesa y decide cómo debe comportarse cuando algo sale mal.</p>
+<div class="code"><pre data-hl><code>import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
+
+const user = await resilience({
+  maxAttempts: 3, // hasta 3 intentos
+  timeout: 2_000, // 2 segundos por intento
+  delay: exponentialBackoff(200), // espera 200 ms y luego 400 ms entre intentos
+  fallback: () => ({ id: "guest", name: "Guest" }), // si todo falla
+}).attempt(async ({ signal }) => {
+  const res = await fetch("https://api.example.com/me", { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});</code></pre></div>
+      <h3>Qué incluye</h3>
+      <div class="policy-grid">
+        <a href="#options"><b>Reintentos</b><span>Vuelve a ejecutar la función cuando falla, con <code>retryable</code> para saltar errores que no vale la pena reintentar.</span></a>
+        <a href="#backoff"><b>Backoff</b><span>Espera entre intentos con delays fijos, lineales, exponenciales o Fibonacci, con topes y jitter.</span></a>
+        <a href="#timeouts"><b>Timeouts</b><span>Pone un plazo a cada intento y cancela el trabajo mediante su <code>AbortSignal</code>.</span></a>
+        <a href="#control"><b>Cancelación</b><span>Pasa tu propio <code>AbortSignal</code> para detener el intento en curso y los reintentos pendientes.</span></a>
+        <a href="#usage"><b>Fallback</b><span>Devuelve un valor por defecto en lugar de un error cuando todos los intentos fallan.</span></a>
+        <a href="#lifecycle"><b>Hooks del ciclo de vida</b><span><code>onAttempt</code>, <code>onRetry</code>, <code>onSettled</code> y compañía para logs y métricas.</span></a>
+        <a href="#circuit-breaker"><b>Circuit breaker</b><span>Deja de llamar a un servicio que sigue fallando y le da tiempo para recuperarse antes de volver a intentar.</span></a>
+        <a href="#bulkhead"><b>Bulkhead</b><span>Limita cuántas llamadas corren a la vez, con una cola, para que una dependencia lenta no consuma todos tus recursos.</span></a>
+        <a href="#throttle"><b>Throttle</b><span>Limita cuántas llamadas empiezan por ventana de tiempo, para respetar los rate limits.</span></a>
+        <a href="#cache"><b>Cache</b><span>Guarda los resultados exitosos por un tiempo para que las llamadas repetidas se salten el trabajo.</span></a>
+        <a href="#dedupe"><b>Dedupe</b><span>Comparte una sola promesa en curso entre llamadas concurrentes idénticas.</span></a>
+      </div>
+      <p style="margin-top:16px">Cada pieza funciona por sí sola y se anidan entre sí, así que usas solo lo que necesitas.</p>
+      <h3>¿Para quién es?</h3>
+      <ul>
+        <li><strong>Desarrolladores de aplicaciones</strong> que llaman a APIs HTTP, bases de datos o colas y quieren reintentos y timeouts sensatos sin reescribir el mismo bucle en cada proyecto.</li>
+        <li><strong>Autores de librerías y SDKs</strong> que necesitan una forma pequeña y sin dependencias de hacer más robustos sus clientes.</li>
+        <li><strong>Cualquiera que ya use <code>AbortSignal</code></strong>: se conecta directo con <code>fetch</code> y cualquier otra API cancelable, en Node.js, Bun, Deno y el navegador.</li>
+      </ul>
+    </section>
+
     <!-- USAGE -->
     <section id="usage">
       <h2>Uso<a class="anchor" href="#usage">#</a></h2>
@@ -418,7 +459,13 @@ const result = await resilience({ timeout: 1_000 }).attempt(
     console.error(`No se pudo obtener el usuario tras ${failures} fallos`, lastError);
     return null;
   },
-}).attempt(({ signal }) => getUser(id, signal)); // User | null</code></pre></div>
+}).attempt(({ signal }) => getUser(id, signal)); // User | null
+
+// o por llamada, como segundo argumento:
+const user2 = await resilience({ maxAttempts: 3 }).attempt(
+  ({ signal }) => getUser(id, signal),
+  () => null,
+); // User | null</code></pre></div>
       <h3>Reintentar solo errores del servidor</h3>
 <div class="code"><pre data-hl><code>class HttpError extends Error {
   constructor(public status: number) {

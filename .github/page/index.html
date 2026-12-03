@@ -48,7 +48,7 @@
       "url": "https://jondotsoy.github.io/resilience/",
       "codeRepository": "https://github.com/JonDotsoy/resilience",
       "programmingLanguage": ["TypeScript", "JavaScript"],
-      "version": "0.1.3",
+      "version": "0.1.4",
       "license": "https://opensource.org/licenses/MIT",
       "keywords": ["retry", "backoff", "timeout", "AbortSignal", "circuit breaker", "bulkhead", "fallback"],
       "image": "https://jondotsoy.github.io/resilience/og-image.png?v=2",
@@ -89,7 +89,7 @@
         <rect x="9" y="9" width="5" height="8" rx="2" fill="var(--fail)" opacity=".75"/>
         <rect x="18" y="9" width="7" height="8" rx="2" fill="var(--ok)"/>
       </svg>
-      resilience <small>v0.1.3</small>
+      resilience <small>v0.1.4</small>
     </a>
     <nav aria-label="Primary">
       <a href="#usage">Guide</a>
@@ -118,6 +118,7 @@
     <div class="nav-head"><b>Contents</b><button class="nav-close" id="nav-close" type="button" aria-label="Close contents">×</button></div>
     <h4>Guide</h4>
     <ul>
+      <li><a href="#intro">Introduction</a></li>
       <li><a href="#usage">Usage</a></li>
       <li><a href="#options">Options</a></li>
       <li><a href="#lifecycle">Lifecycle hooks</a></li>
@@ -147,6 +148,46 @@
   <div class="nav-backdrop" id="nav-backdrop" hidden></div>
   <main id="content" tabindex="-1">
     <h1 class="sr-only">resilience: retries, timeouts and circuit breakers for TypeScript</h1>
+    <!-- INTRO -->
+    <section id="intro">
+      <h2>Introduction<a class="anchor" href="#intro">#</a></h2>
+      <p class="section-lede"><strong>Make flaky async code reliable, with small, composable building blocks.</strong> Retries, timeouts, circuit breakers and more for TypeScript and JavaScript, built on the standard <code>AbortSignal</code>. Zero dependencies.</p>
+      <p>Networks drop packets, APIs rate-limit you, databases have bad seconds and third-party services go down. Most of the time a failed call just needs another try, a deadline, or a way to stop hammering a service that is already struggling. <code>@jondotsoy/resilience</code> gives you those tools without pulling in a framework: wrap any function that returns a value or a promise, and decide how it should behave when things go wrong.</p>
+<div class="code"><pre data-hl><code>import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
+
+const user = await resilience({
+  maxAttempts: 3, // try up to 3 times
+  timeout: 2_000, // give each attempt 2 seconds
+  delay: exponentialBackoff(200), // wait 200 ms, then 400 ms between attempts
+  fallback: () => ({ id: "guest", name: "Guest" }), // if everything fails
+}).attempt(async ({ signal }) => {
+  const res = await fetch("https://api.example.com/me", { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});</code></pre></div>
+      <h3>What's inside</h3>
+      <div class="policy-grid">
+        <a href="#options"><b>Retries</b><span>Runs the function again when it fails, with <code>retryable</code> to skip errors that are not worth retrying.</span></a>
+        <a href="#backoff"><b>Backoff</b><span>Waits between attempts with fixed, linear, exponential or Fibonacci delays, plus caps and jitter.</span></a>
+        <a href="#timeouts"><b>Timeouts</b><span>Puts a deadline on each attempt and cancels the work through its <code>AbortSignal</code>.</span></a>
+        <a href="#control"><b>Cancellation</b><span>Pass your own <code>AbortSignal</code> to stop the running attempt and any pending retries.</span></a>
+        <a href="#usage"><b>Fallback</b><span>Returns a default value instead of an error when every attempt fails.</span></a>
+        <a href="#lifecycle"><b>Lifecycle hooks</b><span><code>onAttempt</code>, <code>onRetry</code>, <code>onSettled</code> and friends for logging and metrics.</span></a>
+        <a href="#circuit-breaker"><b>Circuit breaker</b><span>Stops calling a service that keeps failing and lets it recover before trying again.</span></a>
+        <a href="#bulkhead"><b>Bulkhead</b><span>Limits how many calls run at once, with a queue, so one slow dependency can't eat all your resources.</span></a>
+        <a href="#throttle"><b>Throttle</b><span>Caps how many calls start per time window, to stay under rate limits.</span></a>
+        <a href="#cache"><b>Cache</b><span>Keeps successful results for a while so repeated calls skip the work.</span></a>
+        <a href="#dedupe"><b>Dedupe</b><span>Shares one in-flight promise between identical concurrent calls.</span></a>
+      </div>
+      <p style="margin-top:16px">Each piece works on its own and they nest with each other, so you only use what you need.</p>
+      <h3>Who is it for?</h3>
+      <ul>
+        <li><strong>Application developers</strong> calling HTTP APIs, databases or queues who want sensible retries and timeouts without rewriting the same loop in every project.</li>
+        <li><strong>Library and SDK authors</strong> who need a tiny, dependency-free way to make their clients more robust.</li>
+        <li><strong>Anyone already using <code>AbortSignal</code></strong>: it plugs straight into <code>fetch</code> and any other cancellable API, in Node.js, Bun, Deno and the browser.</li>
+      </ul>
+    </section>
+
     <!-- USAGE -->
     <section id="usage">
       <h2>Usage<a class="anchor" href="#usage">#</a></h2>
@@ -418,7 +459,13 @@ const result = await resilience({ timeout: 1_000 }).attempt(
     console.error(`Could not fetch the user after ${failures} failures`, lastError);
     return null;
   },
-}).attempt(({ signal }) => getUser(id, signal)); // User | null</code></pre></div>
+}).attempt(({ signal }) => getUser(id, signal)); // User | null
+
+// or per call, as the second argument:
+const user2 = await resilience({ maxAttempts: 3 }).attempt(
+  ({ signal }) => getUser(id, signal),
+  () => null,
+); // User | null</code></pre></div>
       <h3>Only retry server errors</h3>
 <div class="code"><pre data-hl><code>class HttpError extends Error {
   constructor(public status: number) {
