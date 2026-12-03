@@ -179,7 +179,7 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
           <tr><td><code>delay</code></td><td class="type"><code>number | (ctx: DelayContext) =&gt; number</code></td><td class="def"><code>0</code></td><td>Milisegundos de espera entre intentos. Pasa una función para calcularlo en cada intento. La espera se cancela si se aborta <code>signal</code>.</td></tr>
           <tr><td><code>retryable</code></td><td class="type"><code>(error, ctx: RetryableContext) =&gt; boolean | Promise&lt;boolean&gt;</code></td><td class="def">reintenta todo</td><td>Si devuelve <code>false</code>, rechaza de inmediato con ese error sin reintentar. <code>ctx</code> trae <code>attempt</code> (el que falló) y <code>attempts</code>.</td></tr>
           <tr><td><code>timeout</code></td><td class="type"><code>number</code></td><td class="def">—</td><td>Tiempo máximo en ms por intento. Al expirar, se aborta <code>control.signal</code> y el intento falla con un <code>DOMException</code> <code>"TimeoutError"</code>, que se puede reintentar.</td></tr>
-          <tr><td><code>fallback</code></td><td class="type"><code>(lastError, ctx: FallbackContext) =&gt; F | Promise&lt;F&gt;</code></td><td class="def">—</td><td>Se llama cuando la ejecución falla definitivamente. Lo que devuelve pasa a ser el resultado de <code>attempt</code> (el tipo queda <code>T | F</code>). Si lanza, <code>attempt</code> rechaza con ese error. No se llama cuando se aborta <code>signal</code>.</td></tr>
+          <tr><td><code>fallback</code></td><td class="type"><code>() =&gt; R | Promise&lt;R&gt;</code></td><td class="def">—</td><td>Se llama sin argumentos cuando la ejecución falla definitivamente. Devuelve el mismo tipo <code>R</code> que la función que se pasa a <code>attempt</code>, y lo que devuelve pasa a ser el resultado de <code>attempt</code>. Si lanza, <code>attempt</code> rechaza con ese error. No se llama cuando se aborta <code>signal</code>. Para leer el último error, usa <code>onFailure</code>.</td></tr>
           <tr><td><code>waitForTask</code></td><td class="type"><code>boolean</code></td><td class="def"><code>true</code></td><td>Qué hace <code>attempt</code> cuando se aborta <code>signal</code> o expira <code>timeout</code>. <code>true</code>: aborta <code>control.signal</code> y espera la tarea. <code>false</code>: rechaza de inmediato, aunque la tarea siga ejecutándose. Ver <a href="#wait-for-task">waitForTask</a>.</td></tr>
           <tr class="group"><td colspan="4">Hooks del ciclo de vida <span>Todos son opcionales y se esperan si devuelven una promesa. Si uno lanza, <code>attempt</code> rechaza con ese error. Ver <a href="#lifecycle">Hooks del ciclo de vida</a>.</span></td></tr>
           <tr><td><code>onStart</code></td><td class="type"><code>(context: LifecycleContext) =&gt; void | Promise&lt;void&gt;</code></td><td class="def">—</td><td>Antes del primer intento. <code>attempt</code> es <code>0</code>.</td></tr>
@@ -403,12 +403,10 @@ const result = await resilience({ timeout: 1_000 }).attempt(
       <h3>Esperar 500 ms entre intentos</h3>
 <div class="code"><pre data-hl><code>await resilience({ attempts: 3, delay: 500 }).attempt(task);</code></pre></div>
       <h3>Valor de respaldo cuando todo falla</h3>
-<div class="code"><pre data-hl><code>const user = await resilience({
+<div class="code"><pre data-hl><code>const user = await resilience&lt;User | null&gt;({
   attempts: 3,
-  fallback: async (lastError) => {
-    console.error("No se pudo obtener el usuario", lastError);
-    return null;
-  },
+  onFailure: (lastError) => console.error("No se pudo obtener el usuario", lastError),
+  fallback: () => null,
 }).attempt(({ signal }) => getUser(id, signal)); // User | null</code></pre></div>
       <h3>Reintentar solo errores del servidor</h3>
 <div class="code"><pre data-hl><code>class HttpError extends Error {

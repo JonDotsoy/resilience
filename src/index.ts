@@ -53,7 +53,7 @@ export interface DelayContext {
   readonly error: unknown;
 }
 
-export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
+export interface ResilienceOptions<R = unknown> extends LifecycleHooks<R> {
   /** Número de intentos antes de rechazar. Por defecto `1`. */
   attempts?: number;
   /** Signal para cancelar la ejecución y los reintentos pendientes. */
@@ -90,11 +90,13 @@ export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
   waitForTask?: boolean;
   /**
    * Se llama cuando la ejecución falla definitivamente (se agotaron los
-   * intentos o `retryable` devolvió `false`). Lo que devuelva pasa a ser el
-   * resultado de `attempt`; si lanza un error, `attempt` rechaza con ese error.
-   * No se llama cuando se aborta `signal`.
+   * intentos o `retryable` devolvió `false`). No recibe argumentos y debe
+   * devolver el mismo tipo `R` que la función de `attempt`: lo que devuelva
+   * pasa a ser el resultado de `attempt`. Si lanza un error, `attempt` rechaza
+   * con ese error. No se llama cuando se aborta `signal`. Para conocer el
+   * error, usa `onFailure`.
    */
-  fallback?: (lastError: unknown, context: FallbackContext) => F | Promise<F>;
+  fallback?: () => R | Promise<R>;
 }
 
 /** Contexto común que reciben los hooks del ciclo de vida. */
@@ -161,14 +163,6 @@ export interface LifecycleHooks<F = never> {
   onSettled?: Hook<[event: SettledEvent<unknown, F>]>;
 }
 
-/** Datos que recibe `fallback`. */
-export interface FallbackContext {
-  /** Intentos que se alcanzaron a ejecutar. */
-  readonly attempt: number;
-  /** Total de intentos permitidos. */
-  readonly attempts: number;
-}
-
 /** Datos que recibe `retryable`. */
 export interface RetryableContext {
   /** Número del intento que acaba de fallar. */
@@ -177,8 +171,17 @@ export interface RetryableContext {
   readonly attempts: number;
 }
 
-export interface Resilience<F = never> {
-  attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F>;
+/** Ejecutor sin `fallback`: `attempt` devuelve el tipo de la función. */
+export interface Resilience {
+  attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T>;
+}
+
+/**
+ * Ejecutor con `fallback`: la función de `attempt` y el `fallback` devuelven el
+ * mismo tipo `R`, que es el resultado de `attempt`.
+ */
+export interface ResilienceWithFallback<R> {
+  attempt(fn: (control: Control) => R | Promise<R>): Promise<R>;
 }
 
 const abortReason = (signal: AbortSignal): unknown =>
@@ -218,9 +221,15 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
  *   fetch("https://example.com", { signal }),
  * );
  */
-const createResilience = <F = never>(
-  options: ResilienceOptions<F> = {},
-): Resilience<F> => {
+function createResilience<R>(
+  options: ResilienceOptions<R> & { fallback: () => R | Promise<R> },
+): ResilienceWithFallback<R>;
+function createResilience(
+  options?: ResilienceOptions<unknown> & { fallback?: undefined },
+): Resilience;
+function createResilience(
+  options: ResilienceOptions<unknown> = {},
+): Resilience & ResilienceWithFallback<unknown> {
   const attempts = options.attempts ?? 1;
   if (!Number.isInteger(attempts) || attempts < 1) {
     throw new RangeError(
@@ -328,7 +337,7 @@ const createResilience = <F = never>(
   };
 
   return {
-    async attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F> {
+    async attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T> {
       const progress = { attempt: 0 };
       const context = (): LifecycleContext => ({
         attempt: progress.attempt,
@@ -352,14 +361,14 @@ const createResilience = <F = never>(
           await onSettled?.({ status: "failure", error, ...context() });
           throw error;
         }
-        const recovered = await fallback(error, context());
+        const recovered = await fallback();
         await onSettled?.({
           status: "fallback",
           error,
           value: recovered,
           ...context(),
         });
-        return recovered;
+        return recovered as T;
       }
 
       await onSuccess?.(value, context());
@@ -367,7 +376,7 @@ const createResilience = <F = never>(
       return value;
     },
   };
-};
+}
 
 /**
  * Crea un ejecutor con reintentos. Las utilidades también están disponibles

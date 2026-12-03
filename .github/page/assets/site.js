@@ -599,7 +599,7 @@
         for (var a = 1; a <= N; a++) { att(a, a > 1 ? "Error" : ""); error(a, "Error", a < N); if (a < N) retry(a + 1, "Error", 200 * Math.pow(2, a - 1)); }
         ev.push({ h: "onFailure", a: "(Error, " + ctx(N) + ")" });
         if (k === "fallback") {
-          ev.push({ note: "fallback(Error, " + ctx(N) + ")" + t(" returns cachedData", " devuelve cachedData") });
+          ev.push({ note: "fallback()" + t(" returns cachedData", " devuelve cachedData") });
           ev.push({ h: "onSettled", a: '{ status: "fallback", attempt: ' + N + ", attempts: " + N + ", error, value: cachedData }", end: t("attempt() resolves with cachedData", "attempt() resuelve con cachedData") });
         } else ev.push({ h: "onSettled", a: '{ status: "failure", attempt: ' + N + ", attempts: " + N + ", error }", end: t("attempt() rejects with the last Error", "attempt() rechaza con el último Error") });
       } else {

@@ -362,38 +362,41 @@ describe("resilience", () => {
 
 describe("fallback", () => {
   test("no se llama si la función funciona", async () => {
-    const fallback = mock(() => null);
+    const fallback = mock(() => 0);
     expect(await resilience({ fallback }).attempt(() => 1)).toBe(1);
     expect(fallback).not.toHaveBeenCalled();
   });
 
-  test("recibe el último error y su valor es el resultado de attempt", async () => {
+  test("se llama sin argumentos y su valor es el resultado de attempt", async () => {
     const errors = [new Error("e1"), new Error("e2"), new Error("e3")];
-    const fallback = mock(async (_lastError: unknown) => null);
+    const fallback = mock(async (): Promise<string | null> => null);
     const result = await resilience({ attempts: 3, fallback }).attempt(
-      ({ attempt }) => {
+      ({ attempt }): string => {
         throw errors[attempt - 1];
       },
     );
     expect(result).toBeNull();
     expect(fallback).toHaveBeenCalledTimes(1);
-    expect(fallback).toHaveBeenCalledWith(errors[2], { attempt: 3, attempts: 3 });
+    expect(fallback).toHaveBeenCalledWith();
   });
 
-  test("puede devolver el error como valor", async () => {
+  test("el último error se puede leer en onFailure", async () => {
     const original = new Error("x");
+    const onFailure = mock((_error: unknown) => {});
     const result = await resilience({
-      fallback: (lastError) => lastError as Error,
-    }).attempt(() => {
+      onFailure,
+      fallback: () => "default",
+    }).attempt((): string => {
       throw original;
     });
-    expect(result).toBe(original);
+    expect(result).toBe("default");
+    expect(onFailure.mock.calls[0]![0]).toBe(original);
   });
 
   test("si el fallback lanza, attempt rechaza con ese error", async () => {
     await expect(
       resilience({
-        fallback: () => {
+        fallback: (): string => {
           throw new Error("desde fallback");
         },
       }).attempt(() => {
@@ -403,15 +406,15 @@ describe("fallback", () => {
   });
 
   test("se usa cuando retryable devuelve false", async () => {
-    const fn = mock(() => {
+    const fn = mock((): string => {
       throw new Error("401");
     });
     const result = await resilience({
       attempts: 3,
       retryable: () => false,
-      fallback: (_e, { attempt }) => `fallback tras ${attempt}`,
+      fallback: () => "fallback",
     }).attempt(fn);
-    expect(result).toBe("fallback tras 1");
+    expect(result).toBe("fallback");
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
@@ -420,8 +423,8 @@ describe("fallback", () => {
       attempts: 2,
       timeout: 10,
       waitForTask: false,
-      fallback: (e) => (e as DOMException).name,
-    }).attempt(() => new Promise(() => {}));
+      fallback: () => "TimeoutError",
+    }).attempt(() => new Promise<string>(() => {}));
     expect(result).toBe("TimeoutError");
   });
 
@@ -432,19 +435,12 @@ describe("fallback", () => {
     await expect(
       resilience({ signal: ac.signal, fallback }).attempt(
         ({ signal }) =>
-          new Promise((_, reject) =>
+          new Promise<null>((_, reject) =>
             signal.addEventListener("abort", () => reject(signal.reason)),
           ),
       ),
     ).rejects.toThrow("cancelado");
     expect(fallback).not.toHaveBeenCalled();
-  });
-
-  test("el tipo del resultado incluye el del fallback", async () => {
-    const result: number | null = await resilience({
-      fallback: async () => null,
-    }).attempt(() => 1);
-    expect(result).toBe(1);
   });
 });
 

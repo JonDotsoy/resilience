@@ -32,7 +32,7 @@ resilience(options).attempt((control) => T | Promise<T>): Promise<T>
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
 | `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `attempts`. |
 | `timeout`  | `number`                                     | —           | Maximum time in ms per attempt. When it expires, `control.signal` is aborted and the attempt fails with a `DOMException` `"TimeoutError"`, which can be retried. |
-| `fallback` | `(lastError, ctx: FallbackContext) => F \| Promise<F>` | — | Called when the execution fails for good. Whatever it returns becomes the result of `attempt` (the type becomes `T \| F`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. `ctx` has `attempt` (attempts executed) and `attempts`. |
+| `fallback` | `() => R \| Promise<R>` | — | Called with no arguments when the execution fails for good. It must return the same type `R` as the function passed to `attempt`, and whatever it returns becomes the result of `attempt` (typed `R`, not a union). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. To read the last error, use `onFailure`. |
 | `waitForTask` | `boolean` | `true` | What `attempt` does when `signal` is aborted or `timeout` expires. `true`: aborts `control.signal` and waits for the task, returning whatever it returns or throws. `false`: rejects right away (with `TimeoutError` on a timeout), even if the task keeps running. |
 
 `RetryEvent` contains:
@@ -209,12 +209,10 @@ await resilience({ attempts: 3, delay: 500 }).attempt(task);
 Fallback value when everything fails:
 
 ```ts
-const user = await resilience({
+const user = await resilience<User | null>({
   attempts: 3,
-  fallback: async (lastError) => {
-    console.error("Could not fetch the user", lastError);
-    return null;
-  },
+  onFailure: (lastError) => console.error("Could not fetch the user", lastError),
+  fallback: () => null,
 }).attempt(({ signal }) => getUser(id, signal)); // User | null
 ```
 
