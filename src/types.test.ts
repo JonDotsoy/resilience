@@ -27,6 +27,8 @@ import resilience, {
   type DelayFn,
   type Dedupe,
   type ErrorContext,
+  type Fallback,
+  type FallbackContext,
   type LifecycleContext,
   type Resilience,
   type ResilienceOptions,
@@ -97,10 +99,57 @@ interface Cached {
 const cached: Cached = { cached: true };
 
 describe("tipos de fallback", () => {
-  test("fallback es () => F | Promise<F>", () => {
-    type Fallback = NonNullable<ResilienceOptions<Cached>["fallback"]>;
-    expectTypeOf<Fallback>().toEqualTypeOf<() => Cached | Promise<Cached>>();
-    expectTypeOf<Fallback>().parameters.toEqualTypeOf<[]>();
+  test("fallback es (lastError, context) => F | Promise<F>", () => {
+    type OptionFallback = NonNullable<ResilienceOptions<Cached>["fallback"]>;
+    expectTypeOf<OptionFallback>().toEqualTypeOf<Fallback<Cached>>();
+    expectTypeOf<Fallback<Cached>>().parameters.toEqualTypeOf<
+      [lastError: unknown, context: FallbackContext]
+    >();
+    expectTypeOf<Fallback<Cached>>().returns.toEqualTypeOf<
+      Cached | Promise<Cached>
+    >();
+  });
+
+  test("FallbackContext tiene failures, attempt y maxAttempts", () => {
+    expectTypeOf<FallbackContext>().toEqualTypeOf<{
+      readonly failures: number;
+      readonly attempt: number;
+      readonly maxAttempts: number;
+    }>();
+  });
+
+  test("el fallback de las opciones recibe el último error y el contexto", () => {
+    resilience({
+      fallback: (lastError, context) => {
+        expectTypeOf(lastError).toEqualTypeOf<unknown>();
+        expectTypeOf(context).toEqualTypeOf<FallbackContext>();
+        expectTypeOf(context.failures).toEqualTypeOf<number>();
+        expectTypeOf(context.attempt).toEqualTypeOf<number>();
+        expectTypeOf(context.maxAttempts).toEqualTypeOf<number>();
+        return cached;
+      },
+    });
+  });
+
+  test("el fallback de attempt recibe el último error y el contexto", () => {
+    resilience().attempt(
+      () => user,
+      (lastError, { failures, attempt, maxAttempts }) => {
+        expectTypeOf(lastError).toEqualTypeOf<unknown>();
+        expectTypeOf(failures).toEqualTypeOf<number>();
+        expectTypeOf(attempt).toEqualTypeOf<number>();
+        expectTypeOf(maxAttempts).toEqualTypeOf<number>();
+        return cached;
+      },
+    );
+  });
+
+  test("los argumentos son opcionales de usar", () => {
+    expectTypeOf(resilience({ fallback: () => cached }).attempt(() => user))
+      .toEqualTypeOf<Promise<User | Cached>>();
+    expectTypeOf(resilience().attempt(() => user, () => cached)).toEqualTypeOf<
+      Promise<User | Cached>
+    >();
   });
 
   test("resilience({ fallback: () => R }).attempt(() => T): Promise<R | T>", () => {
@@ -163,20 +212,27 @@ describe("tipos de fallback", () => {
     });
   });
 
-  test("no acepta fallbacks con argumentos", () => {
+  test("rechaza argumentos con otros tipos", () => {
     resilience({
-      // @ts-expect-error fallback no recibe el último error
-      fallback: (_lastError: unknown) => user,
+      // @ts-expect-error lastError es unknown, no Error
+      fallback: (_lastError: Error) => cached,
     });
     resilience({
-      // @ts-expect-error fallback no recibe contexto
-      fallback: (_lastError: unknown, _ctx: { attempt: number }) => user,
+      // @ts-expect-error el contexto no tiene la propiedad retries
+      fallback: (_e: unknown, _ctx: { retries: number }) => cached,
     });
     compileOnly(() => {
       resilience().attempt(
         () => user,
-        // @ts-expect-error el fallback de attempt tampoco recibe argumentos
-        (_lastError: unknown) => cached,
+        // @ts-expect-error failures es un número
+        (_e: unknown, _ctx: { failures: string }) => cached,
+      );
+    });
+    compileOnly(() => {
+      resilience().attempt(
+        () => user,
+        // @ts-expect-error no hay un tercer argumento
+        (_e: unknown, _ctx: FallbackContext, _extra: number) => cached,
       );
     });
   });

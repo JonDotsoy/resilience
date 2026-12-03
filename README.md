@@ -20,11 +20,22 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
 
 ```ts
 resilience(options).attempt((control) => T | Promise<T>): Promise<T>
-resilience({ fallback: () => R }).attempt((control) => T): Promise<T | R>
-resilience(options).attempt((control) => T, () => R): Promise<T | R>
+resilience({ fallback: (lastError, ctx) => R }).attempt((control) => T): Promise<T | R>
+resilience(options).attempt((control) => T, (lastError, ctx) => R): Promise<T | R>
 ```
 
-A fallback passed as the second argument of `attempt` takes priority over the `fallback` option.
+`fallback` works like a `catch`, but with more parameters: it runs only when the execution fails for good, receives the last error plus a context, and whatever it returns (or throws) replaces the rejection.
+
+```ts
+// Same idea as:
+await resilience(options).attempt(fn).catch((lastError) => recover(lastError));
+// but fallback also knows how many attempts ran and failed:
+await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttempts }) =>
+  recover(lastError),
+);
+```
+
+Unlike a `.catch`, it is not called when `signal` is aborted. A fallback passed as the second argument of `attempt` takes priority over the `fallback` option.
 
 ## Options
 
@@ -36,7 +47,7 @@ A fallback passed as the second argument of `attempt` takes priority over the `f
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
 | `retryable` | `(error, ctx: RetryableContext) => boolean \| Promise<boolean>` | retries everything | If it returns `false`, rejects immediately with that error without retrying. `ctx` has `attempt` (the one that failed) and `attempts`. |
 | `timeout`  | `number`                                     | —           | Maximum time in ms per attempt. When it expires, `control.signal` is aborted and the attempt fails with a `DOMException` `"TimeoutError"`, which can be retried. |
-| `fallback` | `() => R \| Promise<R>` | — | Called with no arguments when the execution fails for good. Whatever it returns becomes the result of `attempt` (the type becomes `T \| R`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. To read the last error, use `onFailure`. It can also be passed as the second argument of `attempt`, which takes priority. |
+| `fallback` | `(lastError, ctx: FallbackContext) => R \| Promise<R>` | — | Called when the execution fails for good, with the last error and `ctx`: `failures` (attempts that failed), `attempt` (attempts executed) and `maxAttempts`. Whatever it returns becomes the result of `attempt` (the type becomes `T \| R`). If it throws, `attempt` rejects with that error. Not called when `signal` is aborted. It can also be passed as the second argument of `attempt`, which takes priority. |
 | `waitForTask` | `boolean` | `true` | What `attempt` does when `signal` is aborted or `timeout` expires. `true`: aborts `control.signal` and waits for the task, returning whatever it returns or throws. `false`: rejects right away (with `TimeoutError` on a timeout), even if the task keeps running. |
 
 `RetryEvent` contains:
@@ -215,8 +226,10 @@ Fallback value when everything fails:
 ```ts
 const user = await resilience({
   attempts: 3,
-  onFailure: (lastError) => console.error("Could not fetch the user", lastError),
-  fallback: () => null,
+  fallback: (lastError, { failures }) => {
+    console.error(`Could not fetch the user after ${failures} failures`, lastError);
+    return null;
+  },
 }).attempt(({ signal }) => getUser(id, signal)); // User | null
 
 // or per call, as the second argument:

@@ -1,5 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
-import { exponentialBackoff, resilience, type RetryEvent } from "./index.js";
+import {
+  exponentialBackoff,
+  resilience,
+  type FallbackContext,
+  type RetryEvent,
+} from "./index.js";
 
 describe("resilience", () => {
   test("devuelve el valor de la función", async () => {
@@ -367,9 +372,9 @@ describe("fallback", () => {
     expect(fallback).not.toHaveBeenCalled();
   });
 
-  test("se llama sin argumentos y su valor es el resultado de attempt", async () => {
+  test("recibe el último error, los fallos y los intentos; su valor es el resultado", async () => {
     const errors = [new Error("e1"), new Error("e2"), new Error("e3")];
-    const fallback = mock(async (): Promise<string | null> => null);
+    const fallback = mock(async (_e: unknown, _ctx: FallbackContext) => null);
     const result = await resilience({ attempts: 3, fallback }).attempt(
       ({ attempt }): string => {
         throw errors[attempt - 1];
@@ -377,7 +382,26 @@ describe("fallback", () => {
     );
     expect(result).toBeNull();
     expect(fallback).toHaveBeenCalledTimes(1);
-    expect(fallback).toHaveBeenCalledWith();
+    expect(fallback.mock.calls[0]).toEqual([
+      errors[2],
+      { failures: 3, attempt: 3, maxAttempts: 3 },
+    ]);
+  });
+
+  test("si retryable corta antes, informa los intentos que se ejecutaron", async () => {
+    const fallback = mock((_e: unknown, _ctx: FallbackContext) => "x");
+    const error = new Error("401");
+    await resilience({
+      attempts: 5,
+      retryable: (_e, { attempt }) => attempt < 2,
+      fallback,
+    }).attempt(() => {
+      throw error;
+    });
+    expect(fallback.mock.calls[0]).toEqual([
+      error,
+      { failures: 2, attempt: 2, maxAttempts: 5 },
+    ]);
   });
 
   test("el último error se puede leer en onFailure", async () => {
@@ -445,14 +469,17 @@ describe("fallback", () => {
 });
 
 describe("fallback como segundo argumento de attempt", () => {
-  test("se usa cuando la ejecución falla", async () => {
-    const result = await resilience({ attempts: 2 }).attempt(
-      (): number => {
-        throw new Error("x");
-      },
-      () => "respaldo",
-    );
+  test("se usa cuando la ejecución falla y recibe los mismos argumentos", async () => {
+    const error = new Error("x");
+    const fallback = mock((_e: unknown, _ctx: FallbackContext) => "respaldo");
+    const result = await resilience({ attempts: 2 }).attempt((): number => {
+      throw error;
+    }, fallback);
     expect(result).toBe("respaldo");
+    expect(fallback.mock.calls[0]).toEqual([
+      error,
+      { failures: 2, attempt: 2, maxAttempts: 2 },
+    ]);
   });
 
   test("no se llama si la función funciona", async () => {
