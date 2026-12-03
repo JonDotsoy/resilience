@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: write # commit, tag y release de GitHub
+  actions: write # lanzar el workflow Pages tras publicar
   id-token: write # trusted publishing (OIDC) y provenance, sin NPM_TOKEN
 
 concurrency:
@@ -31,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, para no repetir versiones
 
       - uses: oven-sh/setup-bun@v2
 
@@ -46,12 +49,60 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
-      - name: Incrementar versión
-        if: inputs.version != 'none'
+      # La versión base es la mayor entre package.json, npm y los tags vX.Y.Z
+      # del repo. Así no se repite una versión ya publicada (o en staging, que
+      # npm aún no lista) aunque package.json se haya quedado atrás.
+      - name: Calcular versión
+        id: version
+        env:
+          BUMP: ${{ inputs.version }}
         run: |
+          set -euo pipefail
+          SEMVER="npx -y semver@7.6.3"
+          PKG=$(node -p "require('./package.json').version")
+          NPM_VERSIONS=$(npm view @jondotsoy/resilience versions --json 2>/dev/null | node -e '
+            let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+              try { const v = JSON.parse(s || "[]"); console.log([].concat(v).join(" ")); } catch { console.log(""); }
+            })')
+          TAG_VERSIONS=$(git tag -l 'v*' | sed 's/^v//' | tr '\n' ' ')
+          # semver ordena de menor a mayor y descarta prereleases e inválidas.
+          BASE=$($SEMVER $PKG $NPM_VERSIONS $TAG_VERSIONS | tail -n1)
+          if [ "$BUMP" = "none" ]; then
+            VERSION=$BASE
+          else
+            VERSION=$($SEMVER -i "$BUMP" "$BASE")
+          fi
+          if [[ " $NPM_VERSIONS " == *" $VERSION "* ]]; then
+            echo "::error::La versión $VERSION ya existe en npm. Usa un incremento (patch/minor/major)."
+            exit 1
+          fi
+          echo "package.json=$PKG, npm=[${NPM_VERSIONS:-ninguna}], base=$BASE -> $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Aplicar versión al código y a la página
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          # Versión en el header y en el JSON-LD de la docs (en y es).
+          for f in .github/page/index.html .github/page/es/index.html; do
+            sed -i -E \
+              -e 's/("version": ")[^"]*(")/\1'"$VERSION"'\2/' \
+              -e 's#(resilience <small>v)[^<]*(</small>)#\1'"$VERSION"'\2#' \
+              "$f"
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          npm version ${{ inputs.version }} -m "chore: release v%s"
+          git add package.json .github/page
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: release v$VERSION"
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::warning::El tag v$VERSION ya existe; no se vuelve a crear."
+          else
+            git tag -a "v$VERSION" -m "v$VERSION"
+          fi
 
       - run: bun run build
 
@@ -73,8 +124,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Subir commit y tag de la versión
-        if: inputs.version != 'none'
-        run: git push --follow-tags
+        run: git push --follow-tags origin "HEAD:${{ github.ref_name }}"
+
+      # Un push hecho con GITHUB_TOKEN no dispara otros workflows, así que la
+      # página se despliega lanzando Pages a mano sobre la misma rama.
+      - name: Desplegar la página con la nueva versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref "${{ github.ref_name }}"
 
       - name: Crear release en GitHub
         env:
