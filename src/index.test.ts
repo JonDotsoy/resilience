@@ -378,6 +378,15 @@ describe("resilience", () => {
     expect(seen).toEqual([3, 3, 3, 3, 3]);
   });
 
+  test("execute es un alias de attempt", async () => {
+    const fn = mock(({ attempt }: { attempt: number }) => {
+      if (attempt < 2) throw new Error("todavía no");
+      return attempt;
+    });
+    expect(await resilience({ maxAttempts: 3 }).execute(fn)).toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
   test("maxAttempts tiene prioridad sobre attempts", async () => {
     const fn = mock(() => {
       throw new Error("x");

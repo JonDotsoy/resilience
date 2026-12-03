@@ -196,6 +196,8 @@ export interface RetryableContext {
 
 export interface Resilience<F = never> {
   attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F>;
+  /** Alias de `attempt`, por consistencia con `execute` de las políticas. */
+  execute<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F>;
 }
 
 const abortReason = (signal: AbortSignal): unknown =>
@@ -356,44 +358,46 @@ const createResilience = <F = never>(
     throw lastError;
   };
 
-  return {
-    async attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F> {
-      const progress = { attempt: 0 };
-      const context = (): LifecycleContext =>
-        legacy({ attempt: progress.attempt, maxAttempts });
+  const attempt = async <T>(
+    fn: (control: Control) => T | Promise<T>,
+  ): Promise<T | F> => {
+    const progress = { attempt: 0 };
+    const context = (): LifecycleContext =>
+      legacy({ attempt: progress.attempt, maxAttempts });
 
-      await onStart?.(context());
+    await onStart?.(context());
 
-      let value: T;
-      try {
-        value = await run(fn, progress);
-      } catch (error) {
-        // Cancelar no es un fallo: no se usa el fallback.
-        if (parentSignal?.aborted) {
-          await onAbortHook?.(error, context());
-          await onSettled?.(legacy({ status: "aborted", error, ...context() }));
-          throw error;
-        }
-        await onFailure?.(error, context());
-        if (!fallback) {
-          await onSettled?.(legacy({ status: "failure", error, ...context() }));
-          throw error;
-        }
-        const recovered = await fallback(error, context());
-        await onSettled?.(legacy({
-          status: "fallback",
-          error,
-          value: recovered,
-          ...context(),
-        }));
-        return recovered;
+    let value: T;
+    try {
+      value = await run(fn, progress);
+    } catch (error) {
+      // Cancelar no es un fallo: no se usa el fallback.
+      if (parentSignal?.aborted) {
+        await onAbortHook?.(error, context());
+        await onSettled?.(legacy({ status: "aborted", error, ...context() }));
+        throw error;
       }
+      await onFailure?.(error, context());
+      if (!fallback) {
+        await onSettled?.(legacy({ status: "failure", error, ...context() }));
+        throw error;
+      }
+      const recovered = await fallback(error, context());
+      await onSettled?.(legacy({
+        status: "fallback",
+        error,
+        value: recovered,
+        ...context(),
+      }));
+      return recovered;
+    }
 
-      await onSuccess?.(value, context());
-      await onSettled?.(legacy({ status: "success", value, ...context() }));
-      return value;
-    },
+    await onSuccess?.(value, context());
+    await onSettled?.(legacy({ status: "success", value, ...context() }));
+    return value;
   };
+
+  return { attempt, execute: attempt };
 };
 
 /**
