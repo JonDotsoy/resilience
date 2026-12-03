@@ -30,7 +30,6 @@ import resilience, {
   type LifecycleContext,
   type Resilience,
   type ResilienceOptions,
-  type ResilienceWithFallback,
   type RetryEvent,
   type RetryableContext,
   type SettledEvent,
@@ -91,33 +90,80 @@ describe("tipos de attempt", () => {
   });
 });
 
+interface Cached {
+  cached: true;
+}
+
+const cached: Cached = { cached: true };
+
 describe("tipos de fallback", () => {
-  test("fallback es () => R | Promise<R>", () => {
-    type Fallback = NonNullable<ResilienceOptions<User>["fallback"]>;
-    expectTypeOf<Fallback>().toEqualTypeOf<() => User | Promise<User>>();
+  test("fallback es () => F | Promise<F>", () => {
+    type Fallback = NonNullable<ResilienceOptions<Cached>["fallback"]>;
+    expectTypeOf<Fallback>().toEqualTypeOf<() => Cached | Promise<Cached>>();
     expectTypeOf<Fallback>().parameters.toEqualTypeOf<[]>();
   });
 
-  test("con fallback el resultado es R, no una unión", async () => {
-    const res = resilience({ fallback: (): User => user });
-    expectTypeOf(res).toEqualTypeOf<ResilienceWithFallback<User>>();
-    const r: User = await res.attempt((): User => user);
-    expectTypeOf(r).toEqualTypeOf<User>();
+  test("resilience({ fallback: () => R }).attempt(() => T): Promise<R | T>", () => {
+    const res = resilience({ fallback: (): Cached => cached });
+    expectTypeOf(res).toEqualTypeOf<Resilience<Cached>>();
+    expectTypeOf(res.attempt((): User => user)).toEqualTypeOf<
+      Promise<User | Cached>
+    >();
   });
 
-  test("acepta un fallback async", () => {
-    const res = resilience({ fallback: async (): Promise<User> => user });
-    expectTypeOf(res.attempt(() => user)).toEqualTypeOf<Promise<User>>();
+  test("resilience().attempt(() => T, () => R): Promise<R | T>", () => {
+    expectTypeOf(
+      resilience().attempt((): User => user, (): Cached => cached),
+    ).toEqualTypeOf<Promise<User | Cached>>();
   });
 
-  test("para devolver null hay que declararlo en R", () => {
-    const res = resilience<User | null>({ fallback: () => null });
-    expectTypeOf(res.attempt(async () => user)).toEqualTypeOf<
+  test("los fallbacks pueden ser async", () => {
+    expectTypeOf(
+      resilience({ fallback: async (): Promise<Cached> => cached }).attempt(
+        async (): Promise<User> => user,
+      ),
+    ).toEqualTypeOf<Promise<User | Cached>>();
+    expectTypeOf(
+      resilience().attempt(
+        async (): Promise<User> => user,
+        async (): Promise<Cached> => cached,
+      ),
+    ).toEqualTypeOf<Promise<User | Cached>>();
+  });
+
+  test("el fallback de attempt reemplaza al de las opciones", () => {
+    const res = resilience({ fallback: (): Cached => cached });
+    expectTypeOf(res.attempt((): User => user, () => null)).toEqualTypeOf<
       Promise<User | null>
     >();
   });
 
-  test("no acepta un fallback con argumentos", () => {
+  test("con el mismo tipo el resultado no es una unión", async () => {
+    const r: User = await resilience({ fallback: (): User => user }).attempt(
+      (): User => user,
+    );
+    expectTypeOf(r).toEqualTypeOf<User>();
+    const r2: User = await resilience().attempt(
+      (): User => user,
+      (): User => user,
+    );
+    expectTypeOf(r2).toEqualTypeOf<User>();
+  });
+
+  test("el resultado con fallback no se puede asignar solo a T", () => {
+    compileOnly(async () => {
+      // @ts-expect-error el resultado es User | Cached
+      const _u: User = await resilience({ fallback: () => cached }).attempt(
+        (): User => user,
+      );
+    });
+    compileOnly(async () => {
+      // @ts-expect-error el resultado es User | Cached
+      const _u: User = await resilience().attempt((): User => user, () => cached);
+    });
+  });
+
+  test("no acepta fallbacks con argumentos", () => {
     resilience({
       // @ts-expect-error fallback no recibe el último error
       fallback: (_lastError: unknown) => user,
@@ -126,21 +172,16 @@ describe("tipos de fallback", () => {
       // @ts-expect-error fallback no recibe contexto
       fallback: (_lastError: unknown, _ctx: { attempt: number }) => user,
     });
-  });
-
-  test("la función de attempt debe devolver el mismo R que el fallback", () => {
-    const res = resilience({ fallback: (): User => user });
     compileOnly(() => {
-      // @ts-expect-error devuelve string y el fallback devuelve User
-      res.attempt(() => "x");
-    });
-    compileOnly(() => {
-      // @ts-expect-error devuelve Promise<string> y el fallback devuelve User
-      res.attempt(async () => "x");
+      resilience().attempt(
+        () => user,
+        // @ts-expect-error el fallback de attempt tampoco recibe argumentos
+        (_lastError: unknown) => cached,
+      );
     });
   });
 
-  test("el fallback debe devolver el R declarado", () => {
+  test("el fallback debe devolver el F declarado", () => {
     compileOnly(() => {
       // @ts-expect-error null no es User
       resilience<User>({ fallback: () => null });
@@ -310,7 +351,8 @@ describe("tipos de los hooks", () => {
           });
         }
         if (event.status === "fallback") {
-          expectTypeOf(event.value).toEqualTypeOf<User>();
+          // puede venir del fallback de las opciones o del de attempt
+          expectTypeOf(event.value).toEqualTypeOf<unknown>();
           expectTypeOf(event.error).toEqualTypeOf<unknown>();
         }
         if (event.status === "failure" || event.status === "aborted") {

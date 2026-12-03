@@ -444,6 +444,60 @@ describe("fallback", () => {
   });
 });
 
+describe("fallback como segundo argumento de attempt", () => {
+  test("se usa cuando la ejecución falla", async () => {
+    const result = await resilience({ attempts: 2 }).attempt(
+      (): number => {
+        throw new Error("x");
+      },
+      () => "respaldo",
+    );
+    expect(result).toBe("respaldo");
+  });
+
+  test("no se llama si la función funciona", async () => {
+    const fallback = mock(() => "respaldo");
+    expect(await resilience().attempt(() => 1, fallback)).toBe(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  test("tiene prioridad sobre el fallback de las opciones", async () => {
+    const optionsFallback = mock(() => "opciones");
+    const result = await resilience({ fallback: optionsFallback }).attempt(
+      (): string => {
+        throw new Error("x");
+      },
+      async () => "attempt",
+    );
+    expect(result).toBe("attempt");
+    expect(optionsFallback).not.toHaveBeenCalled();
+  });
+
+  test("onSettled recibe status fallback con su valor", async () => {
+    const onSettled = mock((_e: unknown) => {});
+    await resilience({ onSettled }).attempt(
+      () => {
+        throw new Error("x");
+      },
+      () => "respaldo",
+    );
+    expect(onSettled.mock.calls[0]![0]).toMatchObject({
+      status: "fallback",
+      value: "respaldo",
+    });
+  });
+
+  test("no se llama cuando se aborta el signal", async () => {
+    const ac = new AbortController();
+    ac.abort(new Error("cancelado"));
+    const fallback = mock(() => null);
+    await expect(
+      resilience({ signal: ac.signal }).attempt(() => 1, fallback),
+    ).rejects.toThrow("cancelado");
+    expect(fallback).not.toHaveBeenCalled();
+  });
+});
+
 describe("waitForTask", () => {
   test("por defecto, si la tarea resuelve con un valor al recibir abort, attempt entrega ese valor", async () => {
     const ac = new AbortController();
