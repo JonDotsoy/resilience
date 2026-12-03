@@ -163,7 +163,16 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
   fetch("https://api.example.com/data", { signal }),
 );</code></pre></div>
       <h4 class="sub">Syntax</h4>
-<div class="code"><pre data-hl><code>resilience(options).attempt((control) => T | Promise&lt;T&gt;): Promise&lt;T&gt;</code></pre></div>
+<div class="code"><pre data-hl><code>resilience(options).attempt((control) => T | Promise&lt;T&gt;): Promise&lt;T&gt;
+resilience({ fallback: (lastError, ctx) => R }).attempt((control) => T): Promise&lt;T | R&gt;
+resilience(options).attempt((control) => T, (lastError, ctx) => R): Promise&lt;T | R&gt;</code></pre></div>
+      <p><code>fallback</code> works like a <code>catch</code>, but with more parameters: it runs only when the execution fails for good, receives the last error plus a context, and whatever it returns (or throws) replaces the rejection. Unlike a <code>.catch</code>, it is not called when <code>signal</code> is aborted. A fallback passed as the second argument of <code>attempt</code> takes priority over the <code>fallback</code> option.</p>
+<div class="code"><pre data-hl><code>// Same idea as:
+await resilience(options).attempt(fn).catch((lastError) => recover(lastError));
+// but fallback also knows how many attempts ran and failed:
+await resilience(options).attempt(fn, (lastError, { failures, attempt, maxAttempts }) =>
+  recover(lastError),
+);</code></pre></div>
     </section>
 
     <!-- OPTIONS -->
@@ -179,7 +188,7 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
           <tr><td><code>delay</code></td><td class="type"><code>number | (ctx: DelayContext) =&gt; number</code></td><td class="def"><code>0</code></td><td>Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if <code>signal</code> is aborted.</td></tr>
           <tr><td><code>retryable</code></td><td class="type"><code>(error, ctx: RetryableContext) =&gt; boolean | Promise&lt;boolean&gt;</code></td><td class="def">retries everything</td><td>If it returns <code>false</code>, rejects immediately with that error without retrying. <code>ctx</code> has <code>attempt</code> (the one that failed) and <code>attempts</code>.</td></tr>
           <tr><td><code>timeout</code></td><td class="type"><code>number</code></td><td class="def">—</td><td>Maximum time in ms per attempt. When it expires, <code>control.signal</code> is aborted and the attempt fails with a <code>DOMException</code> <code>"TimeoutError"</code>, which can be retried.</td></tr>
-          <tr><td><code>fallback</code></td><td class="type"><code>(lastError, ctx: FallbackContext) =&gt; F | Promise&lt;F&gt;</code></td><td class="def">—</td><td>Called when the execution fails for good. Its return value becomes the result of <code>attempt</code> (the type becomes <code>T | F</code>). If it throws, <code>attempt</code> rejects with that error. Not called when <code>signal</code> is aborted.</td></tr>
+          <tr><td><code>fallback</code></td><td class="type"><code>(lastError, ctx: FallbackContext) =&gt; R | Promise&lt;R&gt;</code></td><td class="def">—</td><td>Called when the execution fails for good, with the last error and <code>ctx</code>: <code>failures</code> (attempts that failed), <code>attempt</code> (attempts executed) and <code>maxAttempts</code>. Its return value becomes the result of <code>attempt</code> (the type becomes <code>T | R</code>). If it throws, <code>attempt</code> rejects with that error. Not called when <code>signal</code> is aborted. It can also be passed as the second argument of <code>attempt</code>, which takes priority.</td></tr>
           <tr><td><code>waitForTask</code></td><td class="type"><code>boolean</code></td><td class="def"><code>true</code></td><td>What <code>attempt</code> does when <code>signal</code> is aborted or <code>timeout</code> expires. <code>true</code>: aborts <code>control.signal</code> and waits for the task. <code>false</code>: rejects right away, even if the task keeps running. See <a href="#wait-for-task">waitForTask</a>.</td></tr>
           <tr class="group"><td colspan="4">Lifecycle hooks <span>All are optional and awaited if they return a promise. If one throws, <code>attempt</code> rejects with that error. See <a href="#lifecycle">Lifecycle hooks</a>.</span></td></tr>
           <tr><td><code>onStart</code></td><td class="type"><code>(context: LifecycleContext) =&gt; void | Promise&lt;void&gt;</code></td><td class="def">—</td><td>Before the first attempt. <code>attempt</code> is <code>0</code>.</td></tr>
@@ -405,8 +414,8 @@ const result = await resilience({ timeout: 1_000 }).attempt(
       <h3>Fallback value when everything fails</h3>
 <div class="code"><pre data-hl><code>const user = await resilience({
   attempts: 3,
-  fallback: async (lastError) => {
-    console.error("Could not fetch the user", lastError);
+  fallback: (lastError, { failures }) => {
+    console.error(`Could not fetch the user after ${failures} failures`, lastError);
     return null;
   },
 }).attempt(({ signal }) => getUser(id, signal)); // User | null</code></pre></div>
