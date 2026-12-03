@@ -654,7 +654,7 @@
   // --- Backoff explorer ---
   (function () {
     var root = document.getElementById("bo"); if (!root) return;
-    var o = { fn: "exponential", ms: 200, max: 0, jit: "", att: 6 }, RUN = 300, draws = [];
+    var o = { fn: "exponential", ms: 200, max: 0, jit: "full", att: 4 }, RUN = 300, draws = [];
     var NAME = { fixed: "fixedBackoff", linear: "linearBackoff", exponential: "exponentialBackoff", fibonacci: "fibonacciBackoff" };
     function compute(r) {
       if (o.fn === "fixed") return o.ms;
