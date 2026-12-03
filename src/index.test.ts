@@ -387,6 +387,23 @@ describe("resilience", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  test("resilience(options, fn) ejecuta de inmediato", async () => {
+    const fn = mock(({ attempt }: { attempt: number }) => {
+      if (attempt < 2) throw new Error("todavía no");
+      return attempt;
+    });
+    const result: number = await resilience({ maxAttempts: 3 }, fn);
+    expect(result).toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+    const recovered: string | null = await resilience(
+      { fallback: () => null },
+      (): string => {
+        throw new Error("x");
+      },
+    );
+    expect(recovered).toBeNull();
+  });
+
   test("maxAttempts tiene prioridad sobre attempts", async () => {
     const fn = mock(() => {
       throw new Error("x");

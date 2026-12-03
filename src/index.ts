@@ -410,7 +410,24 @@ const createResilience = <F = never>(
  *   delay: resilience.exponentialBackoff(200),
  * }).attempt(({ signal }) => fetch("https://example.com", { signal }));
  */
-export const resilience = Object.assign(createResilience, {
+/**
+ * Crea un ejecutor y, si se pasa `fn`, lo ejecuta de inmediato:
+ * `resilience(options, fn)` equivale a `resilience(options).attempt(fn)`.
+ */
+function run<F = never>(options?: ResilienceOptions<F>): Resilience<F>;
+function run<T, F = never>(
+  options: ResilienceOptions<F>,
+  fn: (control: Control) => T | Promise<T>,
+): Promise<T | F>;
+function run<T, F = never>(
+  options?: ResilienceOptions<F>,
+  fn?: (control: Control) => T | Promise<T>,
+): Resilience<F> | Promise<T | F> {
+  const executor = createResilience(options);
+  return fn ? executor.attempt(fn) : executor;
+}
+
+export const resilience = Object.assign(run, {
   fixedBackoff,
   linearBackoff,
   exponentialBackoff,
