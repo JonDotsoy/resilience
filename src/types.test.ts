@@ -212,6 +212,32 @@ describe("tipos de fallback", () => {
     });
   });
 
+  test("resilience().attempt(() => T).catch(() => R): Promise<T | R>", () => {
+    expectTypeOf(
+      resilience().attempt((): User => user).catch((): Cached => cached),
+    ).toEqualTypeOf<Promise<User | Cached>>();
+    expectTypeOf(
+      resilience()
+        .attempt(async (): Promise<User> => user)
+        .catch(async (error): Promise<Cached> => {
+          expectTypeOf(error).toEqualTypeOf<any>();
+          return cached;
+        }),
+    ).toEqualTypeOf<Promise<User | Cached>>();
+  });
+
+  test(".catch da el mismo tipo que el fallback", () => {
+    const withCatch = resilience().attempt((): User => user).catch(() => cached);
+    const withFallback = resilience().attempt(
+      (): User => user,
+      () => cached,
+    );
+    expectTypeOf(withCatch).toEqualTypeOf(withFallback);
+    expectTypeOf(
+      resilience({ fallback: () => cached }).attempt((): User => user),
+    ).toEqualTypeOf(withCatch);
+  });
+
   test("rechaza argumentos con otros tipos", () => {
     resilience({
       // @ts-expect-error lastError es unknown, no Error
