@@ -15,13 +15,13 @@ describe("resilience", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  test("reintenta hasta `attempts` y rechaza con el último error", async () => {
+  test("reintenta hasta `maxAttempts` y rechaza con el último error", async () => {
     let n = 0;
     const fn = mock(() => {
       n++;
       throw new Error(`fallo ${n}`);
     });
-    await expect(resilience({ attempts: 3 }).attempt(fn)).rejects.toThrow("fallo 3");
+    await expect(resilience({ maxAttempts: 3 }).attempt(fn)).rejects.toThrow("fallo 3");
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
@@ -30,53 +30,53 @@ describe("resilience", () => {
       if (attempt < 2) throw new Error("todavía no");
       return attempt;
     });
-    expect(await resilience({ attempts: 5 }).attempt(fn)).toBe(2);
+    expect(await resilience({ maxAttempts: 5 }).attempt(fn)).toBe(2);
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  test("control expone attempt, attempts, signal y lastError", async () => {
-    const seen: Array<{ attempt: number; attempts: number; lastError: unknown }> = [];
+  test("control expone attempt, maxAttempts, signal y lastError", async () => {
+    const seen: Array<{ attempt: number; maxAttempts: number; lastError: unknown }> = [];
     const err = new Error("x");
-    await resilience({ attempts: 2 }).attempt((control) => {
+    await resilience({ maxAttempts: 2 }).attempt((control) => {
       expect(control.signal).toBeInstanceOf(AbortSignal);
       seen.push({
         attempt: control.attempt,
-        attempts: control.attempts,
+        maxAttempts: control.maxAttempts,
         lastError: control.lastError,
       });
       if (control.attempt === 1) throw err;
     });
     expect(seen).toEqual([
-      { attempt: 1, attempts: 2, lastError: undefined },
-      { attempt: 2, attempts: 2, lastError: err },
+      { attempt: 1, maxAttempts: 2, lastError: undefined },
+      { attempt: 2, maxAttempts: 2, lastError: err },
     ]);
   });
 
   test("onRetry se llama antes de cada reejecución", async () => {
     const events: RetryEvent[] = [];
     const errors = [new Error("a"), new Error("b")];
-    await resilience({ attempts: 3, onRetry: (e) => void events.push(e) }).attempt(
+    await resilience({ maxAttempts: 3, onRetry: (e) => void events.push(e) }).attempt(
       ({ attempt }) => {
         if (attempt <= 2) throw errors[attempt - 1];
         return "ok";
       },
     );
-    expect(events).toEqual([
-      { attempt: 2, attempts: 3, error: errors[0], delay: 0 },
-      { attempt: 3, attempts: 3, error: errors[1], delay: 0 },
+    expect(events as unknown[]).toEqual([
+      { attempt: 2, maxAttempts: 3, error: errors[0], delay: 0 },
+      { attempt: 3, maxAttempts: 3, error: errors[1], delay: 0 },
     ]);
   });
 
   test("onRetry no se llama si el primer intento funciona", async () => {
     const onRetry = mock(() => {});
-    await resilience({ attempts: 3, onRetry }).attempt(() => 1);
+    await resilience({ maxAttempts: 3, onRetry }).attempt(() => 1);
     expect(onRetry).not.toHaveBeenCalled();
   });
 
   test("onRetry asíncrono se espera antes de reintentar", async () => {
     const order: string[] = [];
     await resilience({
-      attempts: 2,
+      maxAttempts: 2,
       onRetry: async () => {
         await Bun.sleep(5);
         order.push("onRetry");
@@ -106,7 +106,7 @@ describe("resilience", () => {
         }),
     );
     await expect(
-      resilience({ attempts: 5, signal: ac.signal }).attempt(fn),
+      resilience({ maxAttempts: 5, signal: ac.signal }).attempt(fn),
     ).rejects.toThrow("cancelado");
     expect(fn).toHaveBeenCalledTimes(1);
   });
@@ -118,7 +118,7 @@ describe("resilience", () => {
     });
     await expect(
       resilience({
-        attempts: 3,
+        maxAttempts: 3,
         signal: ac.signal,
         onRetry: () => ac.abort(new Error("cancelado")),
       }).attempt(fn),
@@ -130,7 +130,7 @@ describe("resilience", () => {
     const server = Bun.serve({ port: 0, fetch: () => new Response("hola") });
     try {
       let calls = 0;
-      const text = await resilience({ attempts: 2 }).attempt(async ({ signal }) => {
+      const text = await resilience({ maxAttempts: 2 }).attempt(async ({ signal }) => {
         calls++;
         if (calls === 1) throw new Error("red caída");
         const res = await fetch(server.url, { signal });
@@ -144,7 +144,7 @@ describe("resilience", () => {
 
   test("delay espera los ms indicados entre intentos", async () => {
     const times: number[] = [];
-    await resilience({ attempts: 3, delay: 30 }).attempt(({ attempt }) => {
+    await resilience({ maxAttempts: 3, delay: 30 }).attempt(({ attempt }) => {
       times.push(performance.now());
       if (attempt < 3) throw new Error();
     });
@@ -154,7 +154,7 @@ describe("resilience", () => {
 
   test("delay no espera antes del primer intento", async () => {
     const start = performance.now();
-    await resilience({ attempts: 3, delay: 200 }).attempt(() => 1);
+    await resilience({ maxAttempts: 3, delay: 200 }).attempt(() => 1);
     expect(performance.now() - start).toBeLessThan(100);
   });
 
@@ -162,7 +162,7 @@ describe("resilience", () => {
     const delay = mock(({ attempt }: { attempt: number }) => attempt * 5);
     const events: RetryEvent[] = [];
     await resilience({
-      attempts: 3,
+      maxAttempts: 3,
       delay,
       onRetry: (e) => void events.push(e),
     }).attempt(({ attempt }) => {
@@ -183,7 +183,7 @@ describe("resilience", () => {
     setTimeout(() => ac.abort(new Error("cancelado")), 10);
     const start = performance.now();
     await expect(
-      resilience({ attempts: 3, delay: 5_000, signal: ac.signal }).attempt(fn),
+      resilience({ maxAttempts: 3, delay: 5_000, signal: ac.signal }).attempt(fn),
     ).rejects.toThrow("cancelado");
     expect(performance.now() - start).toBeLessThan(1_000);
     expect(fn).toHaveBeenCalledTimes(1);
@@ -193,7 +193,7 @@ describe("resilience", () => {
     expect(() => resilience({ delay: -1 })).toThrow(RangeError);
     expect(() => resilience({ delay: Number.NaN })).toThrow(RangeError);
     await expect(
-      resilience({ attempts: 2, delay: () => -5 }).attempt(() => {
+      resilience({ maxAttempts: 2, delay: () => -5 }).attempt(() => {
         throw new Error("x");
       }),
     ).rejects.toThrow(RangeError);
@@ -206,10 +206,10 @@ describe("resilience", () => {
     });
     const retryable = mock((error: unknown) => error !== fatal);
     await expect(
-      resilience({ attempts: 5, retryable }).attempt(fn),
+      resilience({ maxAttempts: 5, retryable }).attempt(fn),
     ).rejects.toBe(fatal);
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(retryable).toHaveBeenCalledWith(fatal, { attempt: 1, attempts: 5 });
+    expect(retryable).toHaveBeenCalledWith(fatal, { attempt: 1, maxAttempts: 5 });
   });
 
   test("retryable false: el error de attempt se captura con try/catch", async () => {
@@ -225,7 +225,7 @@ describe("resilience", () => {
 
     let caught: unknown;
     try {
-      await resilience({ attempts: 3, retryable: () => false }).attempt(fn);
+      await resilience({ maxAttempts: 3, retryable: () => false }).attempt(fn);
       throw new Error("no debería llegar aquí");
     } catch (error) {
       caught = error;
@@ -243,7 +243,7 @@ describe("resilience", () => {
       return "ok";
     });
     const result = await resilience({
-      attempts: 3,
+      maxAttempts: 3,
       retryable: async () => true,
     }).attempt(fn);
     expect(result).toBe("ok");
@@ -253,7 +253,7 @@ describe("resilience", () => {
   test("retryable no se llama en el último intento", async () => {
     const retryable = mock(() => true);
     await expect(
-      resilience({ attempts: 2, retryable }).attempt(() => {
+      resilience({ maxAttempts: 2, retryable }).attempt(() => {
         throw new Error("x");
       }),
     ).rejects.toThrow("x");
@@ -302,7 +302,7 @@ describe("resilience", () => {
     try {
       const signals: AbortSignal[] = [];
       const start = performance.now();
-      const error = await resilience({ attempts: 2, timeout: 50 })
+      const error = await resilience({ maxAttempts: 2, timeout: 50 })
         .attempt(async ({ signal }) => {
           signals.push(signal);
           const res = await fetch(server.url, { signal });
@@ -323,7 +323,7 @@ describe("resilience", () => {
       if (attempt === 1) await Bun.sleep(100);
       return attempt;
     });
-    expect(await resilience({ waitForTask: false, attempts: 2, timeout: 20 }).attempt(fn)).toBe(2);
+    expect(await resilience({ waitForTask: false, maxAttempts: 2, timeout: 20 }).attempt(fn)).toBe(2);
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
@@ -340,7 +340,7 @@ describe("resilience", () => {
   test("delay acepta helpers de backoff", async () => {
     const events: RetryEvent[] = [];
     await resilience({
-      attempts: 4,
+      maxAttempts: 4,
       delay: exponentialBackoff(1),
       onRetry: (e) => void events.push(e),
     }).attempt(({ attempt }) => {
@@ -354,9 +354,36 @@ describe("resilience", () => {
     expect(() => resilience({ timeout: -1 })).toThrow(RangeError);
   });
 
-  test("valida attempts", () => {
+  test("valida maxAttempts", () => {
+    expect(() => resilience({ maxAttempts: 0 })).toThrow(RangeError);
+    expect(() => resilience({ maxAttempts: 1.5 })).toThrow(RangeError);
     expect(() => resilience({ attempts: 0 })).toThrow(RangeError);
-    expect(() => resilience({ attempts: 1.5 })).toThrow(RangeError);
+  });
+
+  test("attempts sigue funcionando como alias deprecado de maxAttempts", async () => {
+    const fn = mock(() => {
+      throw new Error("x");
+    });
+    const seen: number[] = [];
+    await expect(
+      resilience({
+        attempts: 3,
+        onRetry: (e) => void seen.push(e.attempts),
+      }).attempt((control) => {
+        seen.push(control.attempts);
+        return fn();
+      }),
+    ).rejects.toThrow("x");
+    expect(fn).toHaveBeenCalledTimes(3);
+    expect(seen).toEqual([3, 3, 3, 3, 3]);
+  });
+
+  test("maxAttempts tiene prioridad sobre attempts", async () => {
+    const fn = mock(() => {
+      throw new Error("x");
+    });
+    await expect(resilience({ maxAttempts: 2, attempts: 5 }).attempt(fn)).rejects.toThrow("x");
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -370,14 +397,14 @@ describe("fallback", () => {
   test("recibe el último error y su valor es el resultado de attempt", async () => {
     const errors = [new Error("e1"), new Error("e2"), new Error("e3")];
     const fallback = mock(async (_lastError: unknown) => null);
-    const result = await resilience({ attempts: 3, fallback }).attempt(
+    const result = await resilience({ maxAttempts: 3, fallback }).attempt(
       ({ attempt }) => {
         throw errors[attempt - 1];
       },
     );
     expect(result).toBeNull();
     expect(fallback).toHaveBeenCalledTimes(1);
-    expect(fallback).toHaveBeenCalledWith(errors[2], { attempt: 3, attempts: 3 });
+    expect(fallback).toHaveBeenCalledWith(errors[2], { attempt: 3, maxAttempts: 3 });
   });
 
   test("puede devolver el error como valor", async () => {
@@ -407,7 +434,7 @@ describe("fallback", () => {
       throw new Error("401");
     });
     const result = await resilience({
-      attempts: 3,
+      maxAttempts: 3,
       retryable: () => false,
       fallback: (_e, { attempt }) => `fallback tras ${attempt}`,
     }).attempt(fn);
@@ -417,7 +444,7 @@ describe("fallback", () => {
 
   test("se usa cuando vence el timeout de todos los intentos", async () => {
     const result = await resilience({
-      attempts: 2,
+      maxAttempts: 2,
       timeout: 10,
       waitForTask: false,
       fallback: (e) => (e as DOMException).name,
@@ -542,7 +569,7 @@ describe("waitForTask", () => {
       );
     });
     const result = await resilience({
-      attempts: 2,
+      maxAttempts: 2,
       timeout: 10,
       waitForTask: true,
       onTimeout,
@@ -570,9 +597,9 @@ describe("escenarios timeout / signal / waitForTask", () => {
     return { fn, state };
   };
 
-  test("attempts 5 + timeout 1s + waitForTask: false: TimeoutError y la tarea se ejecuta 5 veces", async () => {
+  test("maxAttempts 5 + timeout 1s + waitForTask: false: TimeoutError y la tarea se ejecuta 5 veces", async () => {
     const { fn } = task5s();
-    const error = await resilience({ waitForTask: false, attempts: 5, timeout: ONE_SECOND })
+    const error = await resilience({ waitForTask: false, maxAttempts: 5, timeout: ONE_SECOND })
       .attempt(fn)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DOMException);
@@ -580,10 +607,10 @@ describe("escenarios timeout / signal / waitForTask", () => {
     expect(fn).toHaveBeenCalledTimes(5);
   });
 
-  test("attempts 5 + timeout 1s + waitForTask: false: cada intento recibe un signal abortado con reason TimeoutError", async () => {
+  test("maxAttempts 5 + timeout 1s + waitForTask: false: cada intento recibe un signal abortado con reason TimeoutError", async () => {
     const signals: AbortSignal[] = [];
     const reasons: unknown[] = [];
-    await resilience({ waitForTask: false, attempts: 5, timeout: ONE_SECOND })
+    await resilience({ waitForTask: false, maxAttempts: 5, timeout: ONE_SECOND })
       .attempt(async ({ signal }) => {
         signals.push(signal);
         signal.addEventListener("abort", () => reasons.push(signal.reason));
@@ -650,7 +677,7 @@ describe("escenarios timeout / signal / waitForTask", () => {
     });
     await expect(
       resilience({
-        attempts: 5,
+        maxAttempts: 5,
         signal: AbortSignal.timeout(ONE_SECOND),
         waitForTask: true,
         fallback,
@@ -669,7 +696,7 @@ describe("escenarios timeout / signal / waitForTask", () => {
     });
     const start = performance.now();
     const error = await resilience({
-      attempts: 5,
+      maxAttempts: 5,
       delay: FIVE_SECONDS * 10,
       signal,
       waitForTask: true,
@@ -681,26 +708,26 @@ describe("escenarios timeout / signal / waitForTask", () => {
     expect(performance.now() - start).toBeLessThan(FIVE_SECONDS);
   });
 
-  test("attempts 5 + timeout 1s + waitForTask: devuelve el valor del primer intento si no falla", async () => {
+  test("maxAttempts 5 + timeout 1s + waitForTask: devuelve el valor del primer intento si no falla", async () => {
     // Con waitForTask, el primer intento termina bien aunque venció su
     // timeout, así que cuenta como éxito y no se reintenta.
     const { fn } = task5s();
     const result = await resilience({
-      attempts: 5,
+      maxAttempts: 5,
       timeout: ONE_SECOND,
       waitForTask: true,
     }).attempt(fn);
     expect(result).toBe("valor del intento 1");
     expect(fn).toHaveBeenCalledTimes(1);
   });
-  test("attempts 5 + timeout 1s + waitForTask: si el primer intento falla, se reintenta", async () => {
+  test("maxAttempts 5 + timeout 1s + waitForTask: si el primer intento falla, se reintenta", async () => {
     const fn = mock(async ({ attempt }: { attempt: number }) => {
       await Bun.sleep(FIVE_SECONDS);
       if (attempt === 1) throw new Error("falló el intento 1");
       return `valor del intento ${attempt}`;
     });
     const result = await resilience({
-      attempts: 5,
+      maxAttempts: 5,
       timeout: ONE_SECOND,
       waitForTask: true,
     }).attempt(fn);
@@ -713,8 +740,8 @@ describe("hooks del ciclo de vida", () => {
   const recorder = () => {
     const log: string[] = [];
     const hooks = {
-      onStart: ({ attempt, attempts }: { attempt: number; attempts: number }) =>
-        void log.push(`start ${attempt}/${attempts}`),
+      onStart: ({ attempt, maxAttempts }: { attempt: number; maxAttempts: number }) =>
+        void log.push(`start ${attempt}/${maxAttempts}`),
       onAttempt: ({ attempt }: { attempt: number }) => void log.push(`attempt ${attempt}`),
       onTimeout: ({ attempt, timeout }: { attempt: number; timeout: number }) =>
         void log.push(`timeout ${attempt} ${timeout}ms`),
@@ -734,7 +761,7 @@ describe("hooks del ciclo de vida", () => {
 
   test("orden en un éxito tras un reintento", async () => {
     const { log, hooks } = recorder();
-    await resilience({ attempts: 3, ...hooks }).attempt(({ attempt }) => {
+    await resilience({ maxAttempts: 3, ...hooks }).attempt(({ attempt }) => {
       if (attempt === 1) throw new Error("e1");
       return "ok";
     });
@@ -752,7 +779,7 @@ describe("hooks del ciclo de vida", () => {
   test("orden en un fallo definitivo", async () => {
     const { log, hooks } = recorder();
     await expect(
-      resilience({ attempts: 2, ...hooks }).attempt(({ attempt }) => {
+      resilience({ maxAttempts: 2, ...hooks }).attempt(({ attempt }) => {
         throw new Error(`e${attempt}`);
       }),
     ).rejects.toThrow("e2");
@@ -771,7 +798,7 @@ describe("hooks del ciclo de vida", () => {
   test("retryable false marca willRetry=false", async () => {
     const { log, hooks } = recorder();
     await expect(
-      resilience({ attempts: 3, retryable: () => false, ...hooks }).attempt(() => {
+      resilience({ maxAttempts: 3, retryable: () => false, ...hooks }).attempt(() => {
         throw new Error("401");
       }),
     ).rejects.toThrow("401");
@@ -807,7 +834,7 @@ describe("hooks del ciclo de vida", () => {
       status: "fallback",
       value: "default",
       attempt: 1,
-      attempts: 1,
+      maxAttempts: 1,
     });
   });
 
@@ -881,7 +908,7 @@ describe("utilidades en resilience.*", () => {
   test("resilience.exponentialBackoff se usa en delay", async () => {
     const delays: number[] = [];
     await resilience({
-      attempts: 3,
+      maxAttempts: 3,
       delay: resilience.exponentialBackoff(1),
       onRetry: ({ delay }) => void delays.push(delay),
     }).attempt(({ attempt }) => {

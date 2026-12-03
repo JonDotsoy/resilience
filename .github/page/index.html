@@ -159,7 +159,7 @@
       <p><code>resilience(options)</code> builds an executor. Call <code>.attempt()</code> with the function you want to protect.</p>
 <div class="code"><pre data-hl><code>import { resilience } from "@jondotsoy/resilience";
 
-const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
+const res = await resilience({ maxAttempts: 3 }).attempt(({ signal }) =>
   fetch("https://api.example.com/data", { signal }),
 );</code></pre></div>
       <h4 class="sub">Syntax</h4>
@@ -174,10 +174,10 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
         <colgroup><col style="width:16%"><col style="width:32%"><col style="width:12%"><col style="width:40%"></colgroup>
         <thead><tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td><code>attempts</code></td><td class="type"><code>number</code></td><td class="def"><code>1</code></td><td>Number of attempts before rejecting. Must be an integer <code>&gt;= 1</code>.</td></tr>
+          <tr><td><code>maxAttempts</code></td><td class="type"><code>number</code></td><td class="def"><code>1</code></td><td>Total attempts, including the first one, before rejecting. <code>1</code> means no retries. Must be an integer <code>&gt;= 1</code>. Replaces <code>attempts</code>, which still works as a deprecated alias until 1.0.</td></tr>
           <tr><td><code>signal</code></td><td class="type"><code>AbortSignal</code></td><td class="def">—</td><td>Cancels the running attempt and any pending retries.</td></tr>
           <tr><td><code>delay</code></td><td class="type"><code>number | (ctx: DelayContext) =&gt; number</code></td><td class="def"><code>0</code></td><td>Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if <code>signal</code> is aborted.</td></tr>
-          <tr><td><code>retryable</code></td><td class="type"><code>(error, ctx: RetryableContext) =&gt; boolean | Promise&lt;boolean&gt;</code></td><td class="def">retries everything</td><td>If it returns <code>false</code>, rejects immediately with that error without retrying. <code>ctx</code> has <code>attempt</code> (the one that failed) and <code>attempts</code>.</td></tr>
+          <tr><td><code>retryable</code></td><td class="type"><code>(error, ctx: RetryableContext) =&gt; boolean | Promise&lt;boolean&gt;</code></td><td class="def">retries everything</td><td>If it returns <code>false</code>, rejects immediately with that error without retrying. <code>ctx</code> has <code>attempt</code> (the one that failed) and <code>maxAttempts</code>.</td></tr>
           <tr><td><code>timeout</code></td><td class="type"><code>number</code></td><td class="def">—</td><td>Maximum time in ms per attempt. When it expires, <code>control.signal</code> is aborted and the attempt fails with a <code>DOMException</code> <code>"TimeoutError"</code>, which can be retried.</td></tr>
           <tr><td><code>fallback</code></td><td class="type"><code>(lastError, ctx: FallbackContext) =&gt; F | Promise&lt;F&gt;</code></td><td class="def">—</td><td>Called when the execution fails for good. Its return value becomes the result of <code>attempt</code> (the type becomes <code>T | F</code>). If it throws, <code>attempt</code> rejects with that error. Not called when <code>signal</code> is aborted.</td></tr>
           <tr><td><code>waitForTask</code></td><td class="type"><code>boolean</code></td><td class="def"><code>true</code></td><td>What <code>attempt</code> does when <code>signal</code> is aborted or <code>timeout</code> expires. <code>true</code>: aborts <code>control.signal</code> and waits for the task. <code>false</code>: rejects right away, even if the task keeps running. See <a href="#wait-for-task">waitForTask</a>.</td></tr>
@@ -193,7 +193,7 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
           <tr><td><code>onSettled</code></td><td class="type"><code>(event: SettledEvent) =&gt; void | Promise&lt;void&gt;</code></td><td class="def">—</td><td>Always, at the end, with <code>status</code>: <code>"success"</code>, <code>"fallback"</code>, <code>"failure"</code> or <code>"aborted"</code>.</td></tr>
         </tbody>
       </table></div>
-      <p><code>RetryEvent</code> contains <code>attempt</code> (the attempt about to run: 2, 3, …), <code>attempts</code>, <code>error</code> (the error that caused the retry) and <code>delay</code> (ms to wait before running again). <code>DelayContext</code> contains <code>attempt</code>, <code>attempts</code> and <code>error</code>.</p>
+      <p><code>RetryEvent</code> contains <code>attempt</code> (the attempt about to run: 2, 3, …), <code>maxAttempts</code>, <code>error</code> (the error that caused the retry) and <code>delay</code> (ms to wait before running again). <code>DelayContext</code> contains <code>attempt</code>, <code>maxAttempts</code> and <code>error</code>.</p>
     </section>
 
     <!-- LIFECYCLE -->
@@ -230,22 +230,22 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
       <div class="table-wrap"><table>
         <thead><tr><th>Hook</th><th>Arguments</th><th>When</th></tr></thead>
         <tbody>
-          <tr><td><code>onStart</code></td><td><code>{ attempt: 0, attempts }</code></td><td>Before the first attempt.</td></tr>
-          <tr><td><code>onAttempt</code></td><td><code>{ attempt, attempts, lastError }</code></td><td>Before running each attempt, including the first.</td></tr>
-          <tr><td><code>onTimeout</code></td><td><code>{ attempt, attempts, timeout }</code></td><td>When an attempt's <code>timeout</code> expires (before <code>onError</code>).</td></tr>
-          <tr><td><code>onError</code></td><td><code>(error, { attempt, attempts, willRetry })</code></td><td>Every time an attempt fails. <code>willRetry</code> tells whether another follows.</td></tr>
-          <tr><td><code>onRetry</code></td><td><code>{ attempt, attempts, error, delay }</code></td><td>Before running again, before the wait.</td></tr>
-          <tr><td><code>onSuccess</code></td><td><code>(value, { attempt, attempts })</code></td><td>When an attempt succeeds.</td></tr>
-          <tr><td><code>onFailure</code></td><td><code>(error, { attempt, attempts })</code></td><td>When it fails for good, before <code>fallback</code>.</td></tr>
-          <tr><td><code>onAbort</code></td><td><code>(reason, { attempt, attempts })</code></td><td>When <code>signal</code> is aborted. Neither <code>onFailure</code> nor <code>fallback</code> is called.</td></tr>
-          <tr><td><code>onSettled</code></td><td><code>{ status, attempt, attempts, value?, error? }</code></td><td>Always, at the end. <code>status</code> is <code>"success"</code>, <code>"fallback"</code>, <code>"failure"</code> or <code>"aborted"</code>.</td></tr>
+          <tr><td><code>onStart</code></td><td><code>{ attempt: 0, maxAttempts }</code></td><td>Before the first attempt.</td></tr>
+          <tr><td><code>onAttempt</code></td><td><code>{ attempt, maxAttempts, lastError }</code></td><td>Before running each attempt, including the first.</td></tr>
+          <tr><td><code>onTimeout</code></td><td><code>{ attempt, maxAttempts, timeout }</code></td><td>When an attempt's <code>timeout</code> expires (before <code>onError</code>).</td></tr>
+          <tr><td><code>onError</code></td><td><code>(error, { attempt, maxAttempts, willRetry })</code></td><td>Every time an attempt fails. <code>willRetry</code> tells whether another follows.</td></tr>
+          <tr><td><code>onRetry</code></td><td><code>{ attempt, maxAttempts, error, delay }</code></td><td>Before running again, before the wait.</td></tr>
+          <tr><td><code>onSuccess</code></td><td><code>(value, { attempt, maxAttempts })</code></td><td>When an attempt succeeds.</td></tr>
+          <tr><td><code>onFailure</code></td><td><code>(error, { attempt, maxAttempts })</code></td><td>When it fails for good, before <code>fallback</code>.</td></tr>
+          <tr><td><code>onAbort</code></td><td><code>(reason, { attempt, maxAttempts })</code></td><td>When <code>signal</code> is aborted. Neither <code>onFailure</code> nor <code>fallback</code> is called.</td></tr>
+          <tr><td><code>onSettled</code></td><td><code>{ status, attempt, maxAttempts, value?, error? }</code></td><td>Always, at the end. <code>status</code> is <code>"success"</code>, <code>"fallback"</code>, <code>"failure"</code> or <code>"aborted"</code>.</td></tr>
         </tbody>
       </table></div>
       <p>Every hook is awaited if it returns a promise. If a hook throws, <code>attempt</code> rejects with that error.</p>
 <div class="code"><pre data-hl><code>await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,
-  onAttempt: ({ attempt, attempts }) => console.log(`attempt ${attempt}/${attempts}`),
+  onAttempt: ({ attempt, maxAttempts }) => console.log(`attempt ${attempt}/${maxAttempts}`),
   onError: (error, { willRetry }) => console.warn("failed", error, { willRetry }),
   onSettled: ({ status, attempt }) => metrics.record("fetch_user", { status, attempt }),
 }).attempt(({ signal }) => getUser(id, signal));</code></pre></div>
@@ -260,7 +260,7 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
         <tbody>
           <tr><td><code>signal</code></td><td>The attempt's <code>AbortSignal</code>. Pass it to <code>fetch</code> or any cancellable API. It is aborted when <code>options.signal</code> is aborted or when <code>options.timeout</code> expires.</td></tr>
           <tr><td><code>attempt</code></td><td>Number of the current attempt, starting at 1.</td></tr>
-          <tr><td><code>attempts</code></td><td>Total attempts allowed.</td></tr>
+          <tr><td><code>maxAttempts</code></td><td>Total attempts allowed.</td></tr>
           <tr><td><code>lastError</code></td><td>Error from the previous attempt, or <code>undefined</code> on the first one.</td></tr>
         </tbody>
       </table></div>
@@ -292,7 +292,7 @@ const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
         </tbody>
       </table></div>
 <div class="code"><pre data-hl><code>await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,                      // each attempt takes at most 2 s
   signal: AbortSignal.timeout(10_000), // and everything together, at most 10 s
   delay: 500,
@@ -372,7 +372,7 @@ const result = await resilience({ timeout: 1_000 }).attempt(
 
       <h3>A total deadline with <code>AbortSignal.timeout</code></h3>
 <div class="code"><pre data-hl><code>const result = await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   delay: 1_000,
   signal: AbortSignal.timeout(10_000),
 }).attempt(async ({ signal }) => {
@@ -395,16 +395,16 @@ const result = await resilience({ timeout: 1_000 }).attempt(
       <h2>Examples<a class="anchor" href="#examples">#</a></h2>
       <h3>Report retries</h3>
 <div class="code"><pre data-hl><code>await resilience({
-  attempts: 5,
-  onRetry: ({ attempt, attempts, error }) => {
-    console.warn(`Retry ${attempt}/${attempts}`, error);
+  maxAttempts: 5,
+  onRetry: ({ attempt, maxAttempts, error }) => {
+    console.warn(`Retry ${attempt}/${maxAttempts}`, error);
   },
 }).attempt(({ signal }) => fetch(url, { signal }));</code></pre></div>
       <h3>Wait 500 ms between attempts</h3>
-<div class="code"><pre data-hl><code>await resilience({ attempts: 3, delay: 500 }).attempt(task);</code></pre></div>
+<div class="code"><pre data-hl><code>await resilience({ maxAttempts: 3, delay: 500 }).attempt(task);</code></pre></div>
       <h3>Fallback value when everything fails</h3>
 <div class="code"><pre data-hl><code>const user = await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   fallback: async (lastError) => {
     console.error("Could not fetch the user", lastError);
     return null;
@@ -418,7 +418,7 @@ const result = await resilience({ timeout: 1_000 }).attempt(
 }
 
 await resilience({
-  attempts: 3,
+  maxAttempts: 3,
   timeout: 2_000,
   retryable: (error) => !(error instanceof HttpError) || error.status >= 500,
 }).attempt(async ({ signal }) => {
@@ -469,7 +469,7 @@ await resilience({
             <button type="button" role="radio" data-bo="jit" data-v="full" aria-checked="false"><code>"full"</code></button>
             <button type="button" role="radio" data-bo="jit" data-v="equal" aria-checked="false"><code>"equal"</code></button>
           </div>
-          <div class="sim-group"><span class="seg-lbl">attempts</span><div class="stepper"><button type="button" data-bo-att="-1" aria-label="Fewer attempts">−</button><output id="bo-att">6</output><button type="button" data-bo-att="1" aria-label="More attempts">+</button></div></div>
+          <div class="sim-group"><span class="seg-lbl">maxAttempts</span><div class="stepper"><button type="button" data-bo-att="-1" aria-label="Fewer attempts">−</button><output id="bo-att">6</output><button type="button" data-bo-att="1" aria-label="More attempts">+</button></div></div>
         </div>
         <div class="bo-chart" id="bo-chart" role="img" aria-label="Delay before each retry"></div>
         <div class="bo-x" id="bo-x"></div>
@@ -484,7 +484,7 @@ await resilience({
 <div class="code"><pre data-hl><code>import { resilience, exponentialBackoff } from "@jondotsoy/resilience";
 
 await resilience({
-  attempts: 5,
+  maxAttempts: 5,
   delay: exponentialBackoff(200, { maxDelay: 5_000, jitter: "full" }),
   onRetry: ({ attempt, delay }) => console.warn(`Retry ${attempt} in ${delay} ms`),
 }).attempt(task);</code></pre></div>
@@ -493,7 +493,7 @@ await resilience({
 <div class="code"><pre data-hl><code>import { resilience } from "@jondotsoy/resilience";
 
 await resilience({
-  attempts: 5,
+  maxAttempts: 5,
   delay: resilience.exponentialBackoff(200, { maxDelay: 5_000 }),
 }).attempt(task);
 
@@ -749,7 +749,7 @@ const pool = bulkhead({ maxConcurrent: 10 });
 const getData = () =>
   breaker.execute(() =>
     resilience({
-      attempts: 3,
+      maxAttempts: 3,
       timeout: 2_000,
       delay: exponentialBackoff(200),
     }).attempt(({ signal }) => pool.execute(() => fetch(url, { signal }), { signal })),
@@ -789,7 +789,7 @@ export function resilient&lt;This&gt;(
       <p>Declare <code>control</code> as the last, optional parameter. Callers do not pass it: the decorator supplies it on each attempt.</p>
 <div class="code"><pre data-hl><code>class UsersApi {
   @resilient({
-    attempts: 3,
+    maxAttempts: 3,
     timeout: 2_000,
     delay: resilience.exponentialBackoff(200),
   })
@@ -808,7 +808,7 @@ const user = await new UsersApi().getUser("42");</code></pre></div>
 <div class="code"><pre data-hl><code>class Worker {
   readonly abort = new AbortController();
 
-  @resilient((self: Worker) => ({ attempts: 3, signal: self.abort.signal }))
+  @resilient((self: Worker) => ({ maxAttempts: 3, signal: self.abort.signal }))
   async process(job: Job, control?: Control) {
     // ...
   }
@@ -822,7 +822,7 @@ const user = await new UsersApi().getUser("42");</code></pre></div>
 <div class="code"><pre data-hl><code>const breaker = resilience.circuitBreaker({ failureThreshold: 5 });
 
 class PaymentsApi {
-  @resilient({ attempts: 3, delay: resilience.exponentialBackoff(200) })
+  @resilient({ maxAttempts: 3, delay: resilience.exponentialBackoff(200) })
   async charge(order: Order, control?: Control) {
     return breaker.execute(() =>
       fetch("https://payments.example.com/charge", {

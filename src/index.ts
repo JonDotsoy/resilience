@@ -23,7 +23,9 @@ export interface Control {
   readonly signal: AbortSignal;
   /** Número del intento actual, empezando en 1. */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
   /** Error del intento anterior, si existe. */
   readonly lastError?: unknown;
@@ -35,7 +37,9 @@ export interface Control {
 export interface RetryEvent {
   /** Número del intento que está por ejecutarse (2, 3, ...). */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
   /** Error que provocó el reintento. */
   readonly error: unknown;
@@ -47,14 +51,21 @@ export interface RetryEvent {
 export interface DelayContext {
   /** Número del intento que está por ejecutarse (2, 3, ...). */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
   /** Error que provocó el reintento. */
   readonly error: unknown;
 }
 
 export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
-  /** Número de intentos antes de rechazar. Por defecto `1`. */
+  /**
+   * Total de intentos, incluido el primero, antes de rechazar. `1` significa
+   * sin reintentos. Por defecto `1`.
+   */
+  maxAttempts?: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   attempts?: number;
   /** Signal para cancelar la ejecución y los reintentos pendientes. */
   signal?: AbortSignal;
@@ -101,7 +112,9 @@ export interface ResilienceOptions<F = never> extends LifecycleHooks<F> {
 export interface LifecycleContext {
   /** Intento actual (o el último ejecutado). `0` si aún no empieza. */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
 }
 
@@ -165,7 +178,9 @@ export interface LifecycleHooks<F = never> {
 export interface FallbackContext {
   /** Intentos que se alcanzaron a ejecutar. */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
 }
 
@@ -173,7 +188,9 @@ export interface FallbackContext {
 export interface RetryableContext {
   /** Número del intento que acaba de fallar. */
   readonly attempt: number;
-  /** Total de intentos permitidos. */
+  /** Total de intentos permitidos, incluido el primero. */
+  readonly maxAttempts: number;
+  /** @deprecated Usa `maxAttempts`. Se eliminará en la versión 1.0. */
   readonly attempts: number;
 }
 
@@ -211,20 +228,32 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   });
 
 /**
+ * Agrega `attempts` (alias deprecado de `maxAttempts`) como propiedad no
+ * enumerable, para que siga funcionando sin aparecer al loguear o comparar.
+ */
+const legacy = <T extends { maxAttempts: number }>(
+  context: T,
+): T & { readonly attempts: number } =>
+  Object.defineProperty(context, "attempts", {
+    value: context.maxAttempts,
+    enumerable: false,
+  }) as T & { readonly attempts: number };
+
+/**
  * Crea un ejecutor con reintentos.
  *
  * @example
- * const res = await resilience({ attempts: 3 }).attempt(({ signal }) =>
+ * const res = await resilience({ maxAttempts: 3 }).attempt(({ signal }) =>
  *   fetch("https://example.com", { signal }),
  * );
  */
 const createResilience = <F = never>(
   options: ResilienceOptions<F> = {},
 ): Resilience<F> => {
-  const attempts = options.attempts ?? 1;
-  if (!Number.isInteger(attempts) || attempts < 1) {
+  const maxAttempts = options.maxAttempts ?? options.attempts ?? 1;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new RangeError(
-      `options.attempts must be an integer >= 1, received ${attempts}`,
+      `options.maxAttempts must be an integer >= 1, received ${maxAttempts}`,
     );
   }
   const {
@@ -257,16 +286,16 @@ const createResilience = <F = never>(
   ): Promise<T> => {
     let lastError: unknown;
 
-    for (let attempt = 1; attempt <= attempts; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       progress.attempt = attempt;
       if (parentSignal?.aborted) throw abortReason(parentSignal);
 
       if (attempt > 1) {
-        const context = { attempt, attempts, error: lastError };
+        const context = legacy({ attempt, maxAttempts, error: lastError });
         const ms = assertDelay(
           typeof delay === "function" ? delay(context) : delay,
         );
-        if (onRetry) await onRetry({ ...context, delay: ms });
+        if (onRetry) await onRetry(legacy({ ...context, delay: ms }));
         await sleep(ms, parentSignal);
         if (parentSignal?.aborted) throw abortReason(parentSignal);
       }
@@ -279,9 +308,9 @@ const createResilience = <F = never>(
       let timedOut = false;
 
       try {
-        await onAttempt?.({ attempt, attempts, lastError });
+        await onAttempt?.(legacy({ attempt, maxAttempts, lastError }));
         const run = Promise.resolve().then(() =>
-          fn({ signal: controller.signal, attempt, attempts, lastError }),
+          fn(legacy({ signal: controller.signal, attempt, maxAttempts, lastError })),
         );
         if (timeout !== undefined) {
           timer = setTimeout(() => {
@@ -309,11 +338,11 @@ const createResilience = <F = never>(
         if (parentSignal?.aborted) {
           throw waitForTask ? error : abortReason(parentSignal);
         }
-        if (timedOut) await onTimeout?.({ attempt, attempts, timeout: timeout! });
+        if (timedOut) await onTimeout?.(legacy({ attempt, maxAttempts, timeout: timeout! }));
         const willRetry =
-          attempt < attempts &&
-          (!retryable || (await retryable(error, { attempt, attempts })));
-        await onError?.(error, { attempt, attempts, willRetry });
+          attempt < maxAttempts &&
+          (!retryable || (await retryable(error, legacy({ attempt, maxAttempts }))));
+        await onError?.(error, legacy({ attempt, maxAttempts, willRetry }));
         if (!willRetry) throw error;
         lastError = error;
       } finally {
@@ -330,10 +359,8 @@ const createResilience = <F = never>(
   return {
     async attempt<T>(fn: (control: Control) => T | Promise<T>): Promise<T | F> {
       const progress = { attempt: 0 };
-      const context = (): LifecycleContext => ({
-        attempt: progress.attempt,
-        attempts,
-      });
+      const context = (): LifecycleContext =>
+        legacy({ attempt: progress.attempt, maxAttempts });
 
       await onStart?.(context());
 
@@ -344,26 +371,26 @@ const createResilience = <F = never>(
         // Cancelar no es un fallo: no se usa el fallback.
         if (parentSignal?.aborted) {
           await onAbortHook?.(error, context());
-          await onSettled?.({ status: "aborted", error, ...context() });
+          await onSettled?.(legacy({ status: "aborted", error, ...context() }));
           throw error;
         }
         await onFailure?.(error, context());
         if (!fallback) {
-          await onSettled?.({ status: "failure", error, ...context() });
+          await onSettled?.(legacy({ status: "failure", error, ...context() }));
           throw error;
         }
         const recovered = await fallback(error, context());
-        await onSettled?.({
+        await onSettled?.(legacy({
           status: "fallback",
           error,
           value: recovered,
           ...context(),
-        });
+        }));
         return recovered;
       }
 
       await onSuccess?.(value, context());
-      await onSettled?.({ status: "success", value, ...context() });
+      await onSettled?.(legacy({ status: "success", value, ...context() }));
       return value;
     },
   };
@@ -375,7 +402,7 @@ const createResilience = <F = never>(
  *
  * @example
  * const res = await resilience({
- *   attempts: 3,
+ *   maxAttempts: 3,
  *   delay: resilience.exponentialBackoff(200),
  * }).attempt(({ signal }) => fetch("https://example.com", { signal }));
  */
