@@ -242,6 +242,29 @@ const timeoutError = (ms: number) =>
 /** Intentos por defecto, incluido el primero. */
 export const DEFAULT_MAX_ATTEMPTS: number = 4;
 
+/**
+ * Máximo de intentos recomendado. Si `maxAttempts` lo supera (o es
+ * `Infinity`), `resilience()` emite un `console.warn`: tantos reintentos
+ * suelen indicar que conviene usar jitter, un circuit breaker u otra
+ * configuración más apropiada.
+ */
+export const MAX_RECOMMENDED_ATTEMPTS: number = 100;
+
+/** Avisa por consola si `maxAttempts` supera el máximo recomendado. */
+const warnMaxAttempts = (maxAttempts: number): void => {
+  if (maxAttempts === Infinity) {
+    console.warn(
+      `[resilience] maxAttempts is Infinity: retries will never stop unless the signal is aborted or retryable returns false. ` +
+        `Use jitter in the delay or a configuration more appropriate for this scenario (e.g. a circuit breaker or a finite maxAttempts <= ${MAX_RECOMMENDED_ATTEMPTS}).`,
+    );
+  } else if (maxAttempts > MAX_RECOMMENDED_ATTEMPTS) {
+    console.warn(
+      `[resilience] maxAttempts is ${maxAttempts}, above the recommended maximum of ${MAX_RECOMMENDED_ATTEMPTS}. ` +
+        `Use jitter in the delay or a configuration more appropriate for this scenario (e.g. a circuit breaker).`,
+    );
+  }
+};
+
 /** Delay por defecto: backoff exponencial de 200 ms con jitter `"full"`. */
 export const defaultDelay: DelayFn = exponentialBackoff(200, { jitter: "full" });
 
@@ -292,11 +315,15 @@ const createResilience = <F = never>(
   options: ResilienceOptions<F> = {},
 ): Resilience<F> => {
   const maxAttempts = options.maxAttempts ?? options.attempts ?? DEFAULT_MAX_ATTEMPTS;
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+  if (
+    (!Number.isInteger(maxAttempts) && maxAttempts !== Infinity) ||
+    maxAttempts < 1
+  ) {
     throw new RangeError(
-      `options.maxAttempts must be an integer >= 1, received ${maxAttempts}`,
+      `options.maxAttempts must be an integer >= 1 or Infinity, received ${maxAttempts}`,
     );
   }
+  warnMaxAttempts(maxAttempts);
   const {
     signal: parentSignal,
     onRetry,
