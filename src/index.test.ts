@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   DEFAULT_MAX_ATTEMPTS,
+  MAX_RECOMMENDED_ATTEMPTS,
   defaultDelay,
   exponentialBackoff,
   resilience,
@@ -19,6 +20,83 @@ afterEach(() => {
 });
 
 describe("resilience", () => {
+  describe("máximo de intentos recomendado", () => {
+    let warn: ReturnType<typeof spyOn<Console, "warn">>;
+    beforeEach(() => {
+      warn = spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    test("MAX_RECOMMENDED_ATTEMPTS es 100", () => {
+      expect(MAX_RECOMMENDED_ATTEMPTS).toBe(100);
+    });
+
+    test("no avisa con valores hasta el máximo recomendado", () => {
+      resilience();
+      resilience({ maxAttempts: 1 });
+      resilience({ maxAttempts: MAX_RECOMMENDED_ATTEMPTS });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test("avisa cuando maxAttempts supera el máximo y sugiere jitter", () => {
+      resilience({ maxAttempts: MAX_RECOMMENDED_ATTEMPTS + 1 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0]![0]);
+      expect(message).toContain("maxAttempts is 101");
+      expect(message).toContain("recommended maximum of 100");
+      expect(message).toContain("jitter");
+      expect(message).toContain("configuration more appropriate");
+    });
+
+    test("también avisa con el alias deprecado attempts", () => {
+      resilience({ attempts: 500 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("maxAttempts is 500");
+    });
+
+    test("acepta Infinity y avisa", async () => {
+      const r = resilience({ maxAttempts: Infinity, delay: 0 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0]![0]);
+      expect(message).toContain("maxAttempts is Infinity");
+      expect(message).toContain("jitter");
+
+      let calls = 0;
+      expect(
+        await r.attempt(() => {
+          if (++calls < 250) throw new Error("boom");
+          return "ok";
+        }),
+      ).toBe("ok");
+      expect(calls).toBe(250);
+    });
+
+    test("con Infinity se detiene si retryable devuelve false", async () => {
+      let calls = 0;
+      await expect(
+        resilience({
+          maxAttempts: Infinity,
+          delay: 0,
+          retryable: () => calls < 10,
+        }).attempt(() => {
+          calls++;
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(calls).toBe(10);
+    });
+
+    test("sigue rechazando valores no válidos", () => {
+      expect(() => resilience({ maxAttempts: 0 })).toThrow(RangeError);
+      expect(() => resilience({ maxAttempts: 1.5 })).toThrow(RangeError);
+      expect(() => resilience({ maxAttempts: -Infinity })).toThrow(RangeError);
+      expect(() => resilience({ maxAttempts: NaN })).toThrow(RangeError);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
   test("devuelve el valor de la función", async () => {
     expect(await resilience().attempt(() => 42)).toBe(42);
     expect(await resilience().attempt(async () => "ok")).toBe("ok");

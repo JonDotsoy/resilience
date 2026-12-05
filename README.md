@@ -103,7 +103,7 @@ Each default can be overridden on its own: `maxAttempts: 1` turns retries off, a
 
 | Option     | Type                                         | Default     | Description                                                        |
 | ---------- | -------------------------------------------- | ----------- | ------------------------------------------------------------------ |
-| `maxAttempts` | `number`                                     | `4`         | Total attempts, including the first one, before rejecting. `1` means no retries. Must be an integer `>= 1`. Replaces `attempts`, which still works as a deprecated alias until 1.0. |
+| `maxAttempts` | `number`                                     | `4`         | Total attempts, including the first one, before rejecting. `1` means no retries. Must be an integer `>= 1` or `Infinity`. Values above `MAX_RECOMMENDED_ATTEMPTS` (`100`), and `Infinity`, log a `console.warn` suggesting jitter or a configuration more appropriate for that scenario. Replaces `attempts`, which still works as a deprecated alias until 1.0. |
 | `signal`   | `AbortSignal`                                | —           | Cancels the running attempt and any pending retries.               |
 | `delay`    | `number \| (ctx: DelayContext) => number`     | `exponentialBackoff(200, { jitter: "full" })` | Milliseconds to wait between attempts. Pass a function to compute it per attempt. The wait is cancelled if `signal` is aborted. |
 | `onRetry`  | `(event: RetryEvent) => void \| Promise<void>` | —           | Called before each retry (before the wait). If it returns a promise, it is awaited. |
